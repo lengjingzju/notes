@@ -1,8 +1,8 @@
 # C/C++ 编程完全指南
 
 - **作者**：冷静
-- **日期**：2026-08-01
-- **版本**：v0.0.1
+- **日期**：2026-12-03
+- **版本**：v0.0.2
 - **链接**：https://github.com/lengjingzju/notes
 
 # 目录
@@ -34,7 +34,7 @@ C 语言由 Dennis Ritchie 于 1972 年在贝尔实验室（Bell Labs）设计�
 C23 的主要新特性概述：
 
 - `nullptr` 与 `nullptr_t` (C23)：引入类型安全的空指针常量，与 C++11 的 `nullptr` 语义一致，类型为 `nullptr_t`。
-- `typeof` / `typeof_unqual` (C23)：类型推导运算符。`typeof(expr)` 获取表达式的类型；`typeof_unqual(T)` 去除类型的 `const`/`volatile`/`restrict`/`_Atomic` 限定符。
+- `typeof` / `typeof_unqual` (C23)：类型推导运算符。两者操作数均可为表达式或类型名；`typeof` **保留**顶层限定符，`typeof_unqual` 则移除顶层 `const`/`volatile`/`restrict`/`_Atomic`。与 C++ 的 `decltype` 不同，C23 `typeof` 不会因表达式是左值而产生引用类型。
 - `_BitInt(N)` (C23)：位精确整数类型（Bit-Precise Integer），支持任意位宽（如 `_BitInt(128)`），字面量后缀为 `wb`/`uwb`。
 - `constexpr` (C23)：声明编译期常量对象，语义弱于 C++ 的 `constexpr`（C23 的 `constexpr` 仅用于变量，不用于函数）。
 - `#embed` (C23)：预处理器指令，将二进制文件直接嵌入为字节数组，替代 `xxd -i` 等外部工具。
@@ -60,7 +60,7 @@ C++ 由 Bjarne Stroustrup 于 1979 年在贝尔实验室开始开发，最初命
 | C++17 | 2017 | 结构化绑定（Structured Bindings）；`if constexpr`；并行算法（Parallel Algorithms）；`<filesystem>`；`std::optional`/`std::variant`/`std::any`；折叠表达式（Fold Expression）；CTAD（Class Template Argument Deduction）；`std::string_view`；`std::invoke`；`[[nodiscard]]`/`[[maybe_unused]]`/`[[fallthrough]]`；`inline` 变量；`if`/`switch` 初始化语句；`std::byte`；`std::shared_mutex`；`std::scoped_lock`；`std::apply`；嵌套命名空间；`constexpr` Lambda；强制复制消除（Guaranteed Copy Elision）；`std::hardware_destructive_interference_size` |
 | C++20 | 2020 | **革命性更新**；概念（Concepts）；协程（Coroutines）；模块（Modules）；范围库（Ranges Library）；三路比较 `<=>`（Spaceship Operator）；`std::format`；`std::span`；`std::jthread`；`char8_t`；`consteval`/`constinit`；`std::atomic::wait`/`notify`；指定初始化（Designated Initializers）；`using enum`；`std::bit_cast`；`<bit>` 头文件；`std::latch`/`std::barrier`/`std::counting_semaphore`；`std::stop_token`；`std::source_location`；`std::lerp`/`std::midpoint`；`std::atomic_ref`；`std::atomic<std::shared_ptr<T>>`；`std::construct_at`/`std::destroy_at`；`[[likely]]`/`[[unlikely]]`/`[[no_unique_address]]`；缩写函数模板（Abbreviated Function Template）；`requires` 表达式；`std::endian`；`std::to_address`；`std::assume_aligned` |
 | C++23 | 2023 | `std::expected<T, E>`；`std::generator<T>`；`std::print`/`std::println`；`std::mdspan`；`std::flat_map`/`std::flat_set`；Ranges 增强（`ranges::to`、`zip`、`enumerate`、`chunk`、`slide`）；`if consteval`；多维下标 `operator[](i, j, k)`；`static operator()`；定宽浮点类型（`std::float16_t`/`std::float32_t`/`std::float64_t`/`std::float128_t`/`std::bfloat16_t`）；`std::to_underlying`；`std::out_ptr`/`std::inout_ptr`；Deducing this（显式对象参数，Explicit Object Parameter）；`std::stacktrace`；`std::byteswap`；`std::unreachable`；`std::forward_like`；`std::move_only_function`；`#elifdef`/`#elifndef`；`static_assert` 消息可选；`std::ranges::contains`/`find_last`；`std::views::as_rvalue`/`as_const`/`adjacent`/`pairwise` |
-| C++26（展望） | 预计 2026 | 静态反射（Static Reflection）；`std::execution`（Sender/Receiver 异步模型）；契约（Contracts）；模式匹配（Pattern Matching）；`@`/`$` 反射语法；`std::inplace_vector`；线性代数库（`std::linalg`） |
+| C++26（展望） | 预计 2026 | 静态反射（Static Reflection）；`std::execution`（Sender/Receiver 异步模型）；契约（Contracts）；模式匹配（Pattern Matching）；静态反射运算符 `^^`（P2996）；`std::inplace_vector`；线性代数库（`std::linalg`） |
 
 ### 1.1.3 C 与 C++ 的定位对比
 
@@ -156,13 +156,16 @@ double d = 3.14;      /* 双精度浮点数，支持浮点运算 */
 /* C23 typeof 与 typeof_unqual (C23) */
 typeof(3.14) y = 2.71;              /* y 的类型为 double */
 typeof_unqual(const int) z = 42;    /* z 的类型为 int（去除 const） */
+const int cx = 1;
+typeof(cx) a = 2;                   /* a 为 const int：typeof 保留顶层限定 */
+typeof_unqual(cx) b = 3;            /* b 为 int：typeof_unqual 移除顶层限定 */
 
 /* C23 _BitInt 扩展宽度整数 (C23) */
-_BitInt(128) big = 0;               /* 128 位整数 */
-unsigned _BitInt(128) ubig = 0uwb;  /* 无符号 128 位整数 */
+_BitInt(128) big = 0;               /* 需实现满足 BITINT_MAXWIDTH >= 128 */
+unsigned _BitInt(128) ubig = 0uwb;  /* 同上；标准仅保证 >= 64 位 */
 
 /* C23 十进制浮点 (C23) */
-_Decimal64 price = 19.99DD;         /* 精确十进制浮点，避免二进制浮点误差 */
+_Decimal64 price = 19.99DD;         /* 后缀 DD/dd -> _Decimal64；DF/df -> _Decimal32，DL/dl -> _Decimal128 */
 ```
 
 **C++ 的类型系统** (C++98/11/14/17/20/23)
@@ -189,8 +192,11 @@ std::vector v{1, 2, 3};    // 推导为 std::vector<int>
 
 // C++20 概念约束示例 (C++20)
 #include <concepts>
+#include <type_traits>   // std::is_integral_v 定义于此（<concepts> 不保证提供）
 template<typename T>
-concept Integral = std::is_integral_v<T>;
+concept Integral = std::is_integral_v<T>;  // 标准库已提供等价的 std::integral<T>，可直接复用
+
+// 等价写法（推荐）：concept Integral = std::integral<T>;
 
 template<Integral T>
 T increment(T x) { return x + 1; }
@@ -219,7 +225,7 @@ std::float64_t f64 = 2.718f64;  // 保证 IEEE 754 binary64
 
 ```c
 /*
- * @brief   对数组进行快速排序（Quick Sort）
+ * @brief   按比较函数对数组排序（标准不限定具体算法，常见实现为快速排序或其变体）
  * @param   base    [IN] 待排序数组的起始地址
  * @param   nmemb   [IN] 数组元素个数
  * @param   size    [IN] 每个元素的大小（字节）
@@ -284,7 +290,7 @@ void sort( RandomIt first, RandomIt last );
  * @param   comp    [IN] 二元比较函数对象，对 (a, b) 返回 true 表示 a 应排在 b 前
  * @return  无
  * @note    比较器必须满足严格弱序（Strict Weak Ordering），否则行为未定义。
- *          自 C++17 起，可指定执行策略以支持并行排序。
+ *          并行排序需改用带执行策略的重载（见下一段声明），本重载不含策略参数。
  */
 template< class RandomIt, class Compare >
 void sort( RandomIt first, RandomIt last, Compare comp );
@@ -338,10 +344,32 @@ auto it = std::ranges::find(v, 8);       // 查找元素
 | 类型安全 | 无（`void*`） | 有（模板实例化） | 有（Concepts 约束） |
 | 性能 | 函数指针间接调用，无法内联 | 比较器可内联，零开销 | 同 `std::sort` |
 | 接口形式 | 指针 + 大小 + 回调 | 迭代器对 + 可选比较器 | 范围 + 可选比较器 + 投影 |
-| 并行支持 | 无 | C++17 执行策略 | C++20 执行策略 |
+| 并行支持 | 无 | C++17 执行策略 | 无（Ranges 算法不接受执行策略；需要并行时改用 `std::sort` 的策略重载） |
 | 错误检测 | 运行时（比较函数错误导致未定义行为） | 编译期（类型不匹配） | 编译期（Concepts 约束不满足） |
 | 投影支持 | 无 | 无 | 支持（`std::ranges::sort(v, {}, &T::member)`） |
 | 稳定性 | 不保证 | 不保证 | 不保证（`stable_sort` 保证） |
+
+**投影参数与执行策略的边界** (C++17/20)
+
+`std::ranges::sort` 的签名是 `sort(R&& r, Comp comp = {}, Proj proj = {})`：想用投影又想用默认比较器时，第二个参数必须传 `{}` 占位，不能把成员指针直接放在第二个位置。
+
+```cpp
+struct Student { std::string name; int score; };
+std::vector<Student> students = {{"Alice", 85}, {"Bob", 92}};
+
+std::ranges::sort(students, {}, &Student::score);            // OK：默认比较 + 投影
+std::ranges::sort(students, std::greater{}, &Student::score); // OK：自定义比较 + 投影
+// std::ranges::sort(students, &Student::score);             // 错误：第二个参数是比较器
+```
+
+另一个常见误区：**Ranges 算法没有执行策略重载**。C++17 的执行策略只作用于 `<algorithm>` 中的传统算法：
+
+```cpp
+std::sort(std::execution::par, v.begin(), v.end());   // OK：C++17 并行重载
+// std::ranges::sort(std::execution::par, v);         // 错误：ranges::sort 无策略参数
+```
+
+需要并行排序时，应回到 `std::sort` 的策略重载；`{}` 占位、比较器、投影三者的顺序是 `ranges::sort` 最易记反的地方。
 
 ## 1.3 机制与策略分离
 
@@ -443,6 +471,8 @@ C++17 引入执行策略（Execution Policy），将算法的并行化方式作�
 | `std::execution::par` | 多线程并行 | 元素操作必须线程安全 | C++17 |
 | `std::execution::par_unseq` | 多线程 + 向量化 | 禁止使用互斥锁、禁止阻塞 | C++17 |
 | `std::execution::unseq` | 单线程向量化 | 同 `par_unseq` 但单线程 | C++20 |
+
+> **注意**：执行策略（`std::execution::*`）是 C++17 传统算法（`<algorithm>`）的专属参数；C++20 Ranges 算法（`std::ranges::sort` 等）的签名中没有策略参数，不能传入执行策略。需要并行时使用 `std::sort(std::execution::par, first, last)`，或在更高层自行划分数据。
 
 完整并行算法讨论见[31.12 并行算法 (Parallel Algorithms)](#3112-并行算法-parallel-algorithms-c1720)。
 
@@ -676,7 +706,7 @@ Lambda 的演进时间线：
 | C++14 | 泛型 Lambda（`auto` 参数）、初始化捕获（移动捕获）、返回类型推导放松 |
 | C++17 | `constexpr` Lambda、捕获 `*this`（按值捕获当前对象副本） |
 | C++20 | 模板 Lambda（`[]<typename T>`）、无状态 Lambda 可默认构造和赋值、包展开捕获 `[...args]` |
-| C++23 | 递归 Lambda（`this auto self`）、`static`/`thread_local` 变量可出现在 Lambda 体内、`static operator()` |
+| C++23 | 递归 Lambda（`this auto self`）、`constexpr` 函数/Lambda 中允许 `static constexpr` 变量（P2647R1）、`static operator()` |
 
 C++23 还引入了 monadic 操作（Monadic Operations），使函数式链式调用更加自然：
 
@@ -712,7 +742,7 @@ Lambda 完整讨论见[8.9 Lambda 表达式 (C++11+)](#89-lambda-表达式-c11)�
 | 函数声明 `()` 含义 | C89 表示未指定参数；C23 起等同于 `(void)` | 表示无参数 | C23 与 C++ 行为统一 |
 | `restrict` 指针限定符 | C99 支持 | 不支持（部分编译器提供 `__restrict` 扩展） | 影响编译器别名优化（Alias Optimization） |
 | `char8_t` 类型 | C23 引入（`<uchar.h>` 中的 `typedef`） | C++20 引入（独立内置类型） | C++20 中 `u8"..."` 类型为 `const char8_t[]` |
-| `_BitInt(N)` | C23 引入 | 无对应（可用 `__int128` 扩展或第三方库） | C23 支持任意位宽整数 |
+| `_BitInt(N)` | C23 引入 | 无对应（可用 `__int128` 扩展或第三方库） | C23 支持实现定义上限内的任意位宽（标准保证 ≥64 位，由 `BITINT_MAXWIDTH` 查询） |
 | 十进制浮点 | C23 引入 `_Decimal32`/`_Decimal64`/`_Decimal128` | 无标准对应（C++23 定宽浮点为二进制格式） | 金融计算场景 C23 有优势 |
 
 ```c
@@ -768,7 +798,7 @@ double point_distance(Point a, Point b);
 | 空指针常量 | `NULL`；C23 引入 `nullptr` | C++11 起推荐 `nullptr` | `nullptr` 类型为 `nullptr_t` |
 | 布尔类型 | C99 起 `_Bool`；C23 前需 `<stdbool.h>` | 内置 `bool` | C23 将 `bool`/`true`/`false` 列为关键字 |
 | `restrict` 关键字 | C99 支持，用于指针别名优化 | 不支持（部分编译器提供 `__restrict` 扩展） | 影响编译器优化能力 |
-| 可变参数宏的尾逗号 | C99 不允许 `__VA_ARGS__` 为空时尾逗号 | C++11 允许 | C23 引入 `__VA_OPT__` 解决 |
+| 可变参数宏的尾逗号 | C99 未解决空 `__VA_ARGS__` 的尾逗号问题（GNU 扩展 `, ##__VA_ARGS__` 可消除） | C++11 同样未标准化解决 | C++20/C23 引入 `__VA_OPT__` 标准化解决 |
 | 结构体/联合中的匿名成员 | C11 支持匿名结构体/联合 | C++11 支持匿名联合；匿名结构体为编译器扩展 | 标准支持程度不同 |
 | 数组作为函数参数 | 退化为指针 | 同 C，但 C++ 可用引用 `int (&arr)[N]` 保留大小信息 | C++ 提供更安全的替代 |
 | 函数声明 `()` 含义 | C89 表示未指定参数；C23 起等同于 `(void)` | 表示无参数 | C23 与 C++ 行为统一 |
@@ -830,7 +860,7 @@ double point_distance(Point a, Point b);
 | `[[deprecated]]` | 弃用标记 | `[[deprecated]]` |
 | 二进制字面量 | `0b` 前缀 | `0b1010` |
 | 数字分隔符 | `'` 分隔 | `1'000'000` |
-| `std::exchange` | 原子性交换并返回旧值 | `<utility>` |
+| `std::exchange` | 替换对象值并返回旧值（非原子操作） | `<utility>` |
 | `std::integer_sequence` | 编译期整数序列 | `<utility>` |
 
 #### 1.5.3.4 C++17——实用主义更新
@@ -935,7 +965,7 @@ double point_distance(Point a, Point b);
 | 1 | `qsort` 比较函数溢出 | `return *(int*)a - *(int*)b` 在值域跨越 `INT_MIN`/`INT_MAX` 时溢出 | 使用 `return (va > vb) - (va < vb);` |
 | 2 | `std::sort` 用于 `std::list` | `std::list` 迭代器为双向迭代器，非随机访问迭代器 | 使用成员函数 `list::sort()` |
 | 3 | 比较器不满足严格弱序 | `comp(a, a)` 必须为 `false`；`return a >= b;` 是常见错误 | 确保 `comp(a, a) == false` 且传递性成立 |
-| 4 | C++20 投影参数顺序 | `std::ranges::sort` 第三个参数是投影，第四个才是比较器 | 牢记：`sort(range, comp, proj)` |
+| 4 | C++20 投影参数顺序 | 签名为 `sort(R&&, Comp = {}, Proj = {})`，投影在比较器之后 | 牢记：`sort(range, comp, proj)`；用默认比较时传 `{}` 占位 |
 | 5 | C 中 `const` 全局变量跨文件 | C 中 `const` 全局变量默认外部链接，C++ 中默认内部链接 | C++ 中需显式 `extern const int x = 5;` |
 | 6 | `void*` 隐式转换差异 | C 中 `malloc` 返回值可直接赋给任意指针，C++ 中必须显式转换 | 混合编程时注意；C++ 中优先使用 `new` 或智能指针 |
 | 7 | 字符字面量大小差异 | `sizeof('a')` 在 C 中为 4（`int`），在 C++ 中为 1（`char`） | 不要依赖字符字面量的 `sizeof` |
@@ -985,7 +1015,18 @@ C 与 C++ 是同一棵大树上生长出的两根主干——C 以极简和透�
 | 关键字冲突 | 不能与关键字同名（但可以包含关键字作为子串，如 `int_value` 合法） |
 | 长度限制 | C 标准要求外部名称至少支持 63 个有效字符，内部名称至少 31 个；C++ 要求至少 1024 个。实际编译器通常支持数千字符 |
 | 通用字符名（UCN） | 形式为 `\uNNNN`（4 位十六进制）或 `\UNNNNNNNN`（8 位十六进制），必须属于标准允许的 Unicode 类别（C99/C++11 起） |
-| C++23 扩展 | C++23 引入 `std::is_identifier` 等编译期工具（`<utility>`），可在编译期检查字符串是否为合法标识符 |
+| C++23 相关（字面量特性，非标识符规则） | C++23 在字符/字符串字面量中支持具名通用字符转义 `\N{NAME}`（P2071R2，如 `\N{GREEK SMALL LETTER PI}` 表示 π）；它不改变标识符的组成规则 |
+
+**具名通用字符转义的作用域** (C++23)
+
+`\N{NAME}` 只出现在字符/字符串**字面量**中，用于按 Unicode 名称书写字符；它不能用来"命名"标识符。标识符中的 Unicode 字符仍通过 UCN（`\uXXXX` / `\UXXXXXXXX`）书写，C++23 起源字符集为 UTF-8 后也可直接写出字符本身。
+
+```cpp
+const char* pi_named = "\N{GREEK SMALL LETTER PI}";  // "π"（C++23）
+const char* pi_ucn   = "\u03C0";                     // "π"（C99/C++11 起）
+// int \N{GREEK SMALL LETTER PI};                   // 错误：\N{...} 只用于字面量
+int \u03C0 = 3;                                     // 合法标识符（UCN）
+```
 
 ```c
 /* 合法标识符示例 (C/C++) */
@@ -1093,7 +1134,7 @@ void func(void) {
 | `wchar_t` | C++ | 宽字符类型（Wide Character Type），C++ 原生关键字，大小由实现定义（Windows 为 2 字节，Linux/macOS 为 4 字节）。C 中为 `<stddef.h>` 的 typedef |
 | `char16_t` | C++11 / C11 | UTF-16 编码单元类型，固定 16 位。C11 起在 C 中以 `<uchar.h>` 的 typedef 形式存在 |
 | `char32_t` | C++11 / C11 | UTF-32 编码单元类型，固定 32 位。C11 起在 C 中以 `<uchar.h>` 的 typedef 形式存在 |
-| `char8_t` | C++20 / C23 | UTF-8 编码单元类型，固定 8 位，与 `unsigned char` 大小相同但为独立类型，用于类型安全区分。C23 也引入为关键字 |
+| `char8_t` | C++20 / C23 | UTF-8 编码单元类型，固定 8 位，与 `unsigned char` 大小相同但为独立类型，用于类型安全区分。C23 在 `<uchar.h>` 中将其引入为 `unsigned char` 的 typedef（并非关键字） |
 | `_Bool` | C99 | 布尔类型关键字（C99 引入）。C23 起 `bool` 成为关键字，`_Bool` 仍可使用（作为兼容别名） |
 | `_Complex` | C99 | 复数类型说明符（Complex Type），通常通过 `<complex.h>` 的 `complex` 宏使用 |
 | `_Imaginary` | C99 | 虚数类型说明符（Imaginary Type，可选支持），通常通过 `<complex.h>` 的 `imaginary` 宏使用 |
@@ -1122,7 +1163,7 @@ void func(void) {
 
 | 关键字 | 语言/版本 | 作用与演变 |
 |--------|-----------|------------|
-| `auto` | C++11/14/17/20 | 自动类型推导占位符。C++11 引入新语义（替代原存储类含义）；C++14 支持函数返回类型推导和泛型 Lambda 参数；C++17 支持结构化绑定（Structured Bindings）；C++20 支持缩写函数模板（Abbreviated Function Template，`auto` 参数）。C89 中 `auto` 表示自动存储类（Auto Storage Class，极少显式使用，C++17 起该含义被移除）。详见 [4.6 类型推导 auto 与 decltype (C++11+)](#46-类型推导-auto-与-decltype-c11) |
+| `auto` | C++11/14/17/20 | 自动类型推导占位符。C++11 引入新语义（替代原存储类含义）；C++14 支持函数返回类型推导和泛型 Lambda 参数；C++17 支持结构化绑定（Structured Bindings）；C++20 支持缩写函数模板（Abbreviated Function Template，`auto` 参数）。C89 中 `auto` 表示自动存储类（Auto Storage Class，极少显式使用，C++11 起该含义被移除）。详见 [4.6 类型推导 auto 与 decltype (C++11+)](#46-类型推导-auto-与-decltype-c11) |
 | `decltype` | C++11 | 查询表达式或实体的声明类型（Declared Type），不进行求值。`decltype(auto)`（C++14）用于完美保留值类别（Value Category）。详见 [4.6 类型推导 auto 与 decltype (C++11+)](#46-类型推导-auto-与-decltype-c11) |
 | `typeof` | C23 | 获取表达式的类型（GCC 扩展标准化）。C++ 中无此关键字，使用 `decltype` |
 | `typeof_unqual` | C23 | 获取表达式移除所有类型限定符（`const` / `volatile` / `restrict` / `_Atomic`）后的类型 |
@@ -1260,11 +1301,11 @@ void func(void) {
 | 关键字/标识符 | 语言/版本 | 作用与演变 |
 |---------------|-----------|------------|
 | `asm` | C++ | 声明内联汇编（Inline Assembly）代码块（行为由实现定义，非标准可移植）。GCC 扩展为 `__asm__` |
-| `export` | C++98（废弃）/ C++20 | C++98 用于导出模板定义（几乎无编译器实现，C++11 移除语义，C++17 移除关键字）。C++20 起重新用于模块接口声明（`export module M;`）。详见 [35.7 C++20 模块 (Modules) (C++20)](#357-c20-模块-modules-c20) |
+| `export` | C++98（废弃）/ C++20 | C++98 用于导出模板定义（几乎无编译器实现，C++11 移除其语义但保留关键字）。C++20 起重新用于模块接口声明（`export module M;`）。详见 [35.7 C++20 模块 (Modules) (C++20)](#357-c20-模块-modules-c20) |
 | `module` | C++20（特殊标识符） | 声明模块接口或实现单元。非全局保留关键字 |
 | `import` | C++20（特殊标识符） | 导入模块或头文件单元（Header Unit）。非全局保留关键字 |
 
-**特殊标识符说明**：`override`、`final`、`module`、`import`、`co_await`、`co_yield`、`co_return` 不是全局保留关键字，在特定上下文外可用作标识符（强烈不推荐）。编译器仅在相应语法位置赋予其特殊语义。
+**特殊标识符说明**：`override`、`final`、`module`、`import` 不是全局保留关键字，在特定上下文外可用作标识符（强烈不推荐）。编译器仅在相应语法位置赋予其特殊语义。注意：`co_await`、`co_yield`、`co_return` 是 C++20 的正式关键字，任何位置都不能用作标识符。
 
 ### 2.2.16 各标准版本新增关键字汇总
 
@@ -1277,9 +1318,9 @@ void func(void) {
 | C99 | `inline` `restrict` `_Bool` `_Complex` `_Imaginary` | 37 |
 | C11 | `_Alignas` `_Alignof` `_Atomic` `_Generic` `_Noreturn` `_Static_assert` `_Thread_local` | 44 |
 | C17 | 无新增（仅缺陷修复） | 44 |
-| C23 | `alignas` `alignof` `bool` `char8_t` `constexpr` `false` `nullptr` `static_assert` `thread_local` `true` `typeof` `typeof_unqual` `_BitInt` `_Decimal32` `_Decimal64` `_Decimal128` | 60 |
+| C23 | `alignas` `alignof` `bool` `constexpr` `false` `nullptr` `static_assert` `thread_local` `true` `typeof` `typeof_unqual` `_BitInt` `_Decimal32` `_Decimal64` `_Decimal128` | 59 |
 
-**C23 说明**：`_Bool` 在 C23 中不再是独立关键字（被 `bool` 取代），但为兼容性仍可使用。`_Alignas` / `_Alignof` / `_Static_assert` / `_Thread_local` 在 C23 中仍可使用，但推荐直接使用 `alignas` / `alignof` / `static_assert` / `thread_local`。`_BitInt` 在 C23 中作为类型说明符引入，需带参数使用（如 `_BitInt(128)`）。
+**C23 说明**：`_Bool` 在 C23 中仍是关键字（与 `bool` 等价的替代拼写）；`char8_t` 不是 C23 关键字，而是 `<uchar.h>` 中的 typedef。`_Alignas` / `_Alignof` / `_Static_assert` / `_Thread_local` 在 C23 中仍可使用，但推荐直接使用 `alignas` / `alignof` / `static_assert` / `thread_local`。`_BitInt` 在 C23 中作为类型说明符引入，需带参数使用（如 `_BitInt(128)`）。
 
 #### 2.2.16.2 C++ 关键字演进
 
@@ -1333,9 +1374,8 @@ volatile   wchar_t    while
 | `final` | C++11 | 类定义或虚函数声明末尾 | 是（但不推荐） |
 | `module` | C++20 | 模块声明语句 | 是（但不推荐） |
 | `import` | C++20 | 模块导入语句 | 是（但不推荐） |
-| `co_await` | C++20 | 协程体内 | 是（但不推荐） |
-| `co_yield` | C++20 | 协程体内 | 是（但不推荐） |
-| `co_return` | C++20 | 协程体内 | 是（但不推荐） |
+
+> 注意：`co_await` / `co_yield` / `co_return` 是 C++20 正式关键字（见 2.2.16.2），不属于上下文相关标识符，任何位置均不可用作普通标识符。
 
 ```cpp
 // 以下代码在 C++20 中合法（但不推荐）
@@ -1466,7 +1506,7 @@ double point_distance(Point a, Point b);
 | `long long` / `long long int` (C99/C++11) | ≥64 位 | 64 位 | C99 引入，C++11 正式纳入标准 |
 | `unsigned long long` / `unsigned long long int` (C99/C++11) | ≥64 位 | 64 位 | |
 | `bool` (C23/C++) | — | 通常 8 位 | 详见 [3.1.3 布尔类型 bool](#313-布尔类型-bool) |
-| `char8_t` (C++20/C23) | 8 位 | 8 位 | UTF-8 编码单元，无符号 |
+| `char8_t` (C++20 独立类型 / C23 typedef) | 8 位 | 8 位 | UTF-8 编码单元，无符号；C23 中为 `unsigned char` 的别名 |
 | `char16_t` (C++11/C11) | 16 位 | 16 位 | UTF-16 编码单元，无符号 |
 | `char32_t` (C++11/C11) | 32 位 | 32 位 | UTF-32 编码单元，无符号 |
 | `wchar_t` (C++/C95) | 实现定义 | 16 位（Windows）/ 32 位（Linux/macOS） | 宽字符，平台差异大 |
@@ -1553,7 +1593,7 @@ int → unsigned int → long → unsigned long → long long → unsigned long 
 
 **数字分隔符（Digit Separators）** (C++14/C23)
 
-可使用单引号 `'` 插入数字中以提高可读性，编译器在翻译阶段 3（Translation Phase 3）移除分隔符：
+可使用单引号 `'` 插入数字中以提高可读性。分隔符仅作视觉分组，编译器在确定字面量值时将其忽略：
 
 ```cpp
 int million = 1'000'000;                          // C++14
@@ -1671,7 +1711,7 @@ bool e = nullptr; // e == false (C++11)
 **工程易错点**：
 
 - 避免对 `bool` 进行算术运算：`bool a = true, b = true; int sum = a + b;` 结果为 2（两者均提升为 `int`），这可能不是预期行为。
-- **`std::vector<bool>` 特化**：`std::vector<bool>` 是标准库中唯一的特化容器，使用位压缩存储（Bit-Packed Storage），其 `operator[]` 返回代理对象（Proxy Object）而非 `bool&`，导致某些泛型代码失效（如 `auto x = vec[0];` 得到的不是 `bool`）。需要真正的 `bool` 容器时使用 `std::vector<char>` 或 `std::deque<bool>`。C++17 起 `std::vector<bool>` 的 `data()` 成员被移除。
+- **`std::vector<bool>` 特化**：`std::vector<bool>` 是标准库中唯一的特化容器，使用位压缩存储（Bit-Packed Storage），其 `operator[]` 返回代理对象（Proxy Object）而非 `bool&`，导致某些泛型代码失效（如 `auto x = vec[0];` 得到的不是 `bool`）。需要真正的 `bool` 容器时使用 `std::vector<char>` 或 `std::deque<bool>`。该特化不提供 `data()` 成员，无法取得连续的 `bool` 数组指针。
 - **`explicit` 构造函数与 `bool` 转换**：若类定义了 `explicit operator bool()`（C++11），则该类对象不会在算术表达式中隐式转换为 `bool`，但仍可在条件上下文（`if` / `while` / `?:`）中使用。这是"安全布尔惯用法"（Safe Bool Idiom）的现代实现。
 
 ### 3.1.4 字符类型
@@ -1707,9 +1747,11 @@ unsigned char uc = 255; /* 明确无符号，范围 0 ~ 255 */
 | `wchar_t` | C++98 / C95（`<stddef.h>` typedef） | 平台相关（2 或 4 字节） | Windows: UTF-16；Linux/macOS: UTF-32 | 差 | 新代码应避免使用 |
 | `char16_t` | C++11 / C11（`<uchar.h>` typedef） | 固定 16 位 | UTF-16 编码单元 | 好 | 无符号类型，底层类型为 `uint_least16_t` |
 | `char32_t` | C++11 / C11（`<uchar.h>` typedef） | 固定 32 位 | UTF-32 编码单元 | 好 | 无符号类型，底层类型为 `uint_least32_t` |
-| `char8_t` | C++20 / C23 | 固定 8 位 | UTF-8 编码单元 | 好 | 无符号，与 `unsigned char` 大小相同但为独立类型，底层类型为 `unsigned char` |
+| `char8_t` | C++20（独立内置类型）/ C23（`<uchar.h>` typedef） | 固定 8 位 | UTF-8 编码单元 | 好 | C++20 为独立类型（底层 `unsigned char`）；C23 与 `unsigned char` 是同一类型，仅提供语义化别名 |
 
 **`char8_t` 引入的意义** (C++20)：在 C++20 之前，UTF-8 字符串字面量 `u8"..."` 的类型为 `const char[]`，与普通字符串无法在类型系统中区分。C++20 将其改为 `const char8_t[]`，使得重载决议和模板推导能正确区分 UTF-8 字符串与其他字符串。
+
+> **跨语言提示** (C23 / C++20)：C23 的 `char8_t` 是 `unsigned char` 的 typedef，两者是同一类型，重载决议不会区分；C++20 的 `char8_t` 是独立类型，`const char8_t*` 不能隐式转换为 `const char*`（`const char* s = u8"hello";` 在 C++20 起编译失败）。C/C++ 混合编程传递 UTF-8 字节时，统一使用 `unsigned char` / `char` 缓冲区更稳妥。
 
 ```cpp
 // C++17 及之前：u8"hello" 类型为 const char[6]
@@ -1836,7 +1878,7 @@ _BitInt(128) big = 0;           /* 128 位有符号整数 */
 unsigned _BitInt(128) ubig = 0; /* 128 位无符号整数 */
 _BitInt(3) small = 3;           /* 3 位有符号整数，范围 -4 ~ 3 */
 unsigned _BitInt(3) usmall = 7; /* 3 位无符号整数，范围 0 ~ 7 */
-_BitInt(1) flag = 1;            /* 1 位整数，范围 -1 ~ 0（有符号）或 0 ~ 1（无符号） */
+unsigned _BitInt(1) flag = 1;   /* 无符号 1 位整数，范围 0 ~ 1；有符号 _BitInt(1) 范围为 -1 ~ 0，不能赋 1 */
 
 /* 字面量后缀 (C23) */
 _BitInt(128) val = 42wb;        /* wb 后缀表示 _BitInt */
@@ -1846,11 +1888,24 @@ unsigned _BitInt(128) uval = 42uwb; /* uwb 后缀表示 unsigned _BitInt */
 | 属性 | 说明 |
 |---|---|
 | 语法 | `_BitInt(N)` 或 `unsigned _BitInt(N)`（`unsigned` 可在前或后） |
-| N 的范围 | 实现定义上限，标准要求至少支持到 128 |
+| N 的范围 | 上限由实现定义，通过 `<limits.h>` 的 `BITINT_MAXWIDTH` 宏查询（标准保证至少支持 64 位） |
 | 对齐 | 由实现定义 |
 | 运算 | 支持所有标准整数运算，溢出行为与普通整型一致（有符号溢出为 UB，无符号溢出为回绕） |
 | 与 `long long` 互操作 | 可隐式转换（若值域允许） |
 | 字面量后缀 | `wb` / `WB`（有符号）、`uwb` / `UWB`（无符号） |
+
+**查询实现支持的最大位宽** (C23)
+
+`N` 的上限不是固定 128，而是由实现定义；标准只要求 `BITINT_MAXWIDTH >= ULLONG_WIDTH`（即至少 64 位）。可移植代码应先查询再使用：
+
+```c
+#include <limits.h>
+#include <stdio.h>
+/* BITINT_MAXWIDTH 是 _BitInt(N) 允许的最大 N，且 >= ULLONG_WIDTH */
+printf("max _BitInt width = %d\n", BITINT_MAXWIDTH);
+_BitInt(64) safe = 0;        /* 64 位在标准保证范围内 */
+/* _BitInt(128) big = 0;    // 需先确认 BITINT_MAXWIDTH >= 128 */
+```
 
 > **注意**：`_BitInt(N)` 是 C23 特性，C++ 标准尚未纳入。GCC/Clang 在 C++ 模式下提供 `__int128` / `unsigned __int128` 扩展（非标准，不可移植到 MSVC）。
 
@@ -2083,7 +2138,7 @@ bool nearly_equal(double a, double b,
 - **NaN 传播**：任何涉及 NaN 的运算结果仍为 NaN。`NaN == NaN` 为 `false`，`NaN != NaN` 为 `true`。检测 NaN 使用 `std::isnan()`（C++11/C99）。
 - **无穷大运算**：`∞ + ∞ = ∞`，`∞ − ∞ = NaN`，`∞ × 0 = NaN`，`∞ / ∞ = NaN`。
 - **除以零**：IEEE 754 下 `1.0/0.0` 产生 `+∞`（不抛异常），`0.0/0.0` 产生 NaN。若需捕获，使用 `#pragma STDC FENV_ACCESS ON`（C99）并检查浮点异常标志（`fetestexcept(FE_DIVBYZERO)`）。
-- **`float` 到 `int` 的转换**：若浮点值超出 `int` 范围，转换为未定义行为（C++）/ 实现定义行为（C）。应先检查范围。
+- **`float` 到 `int` 的转换**：若浮点值（截断后的整数部分）超出 `int` 范围，在 C 和 C++ 中均为未定义行为（UB）。应先检查范围。
 
 ## 3.3 空类型与空指针类型
 
@@ -2146,7 +2201,7 @@ f(nullptr);  // 明确调用 f(void*)
 | 隐式转换 | 可隐式转换为任何指针类型、成员指针类型 |
 | 不可转换 | 不可隐式转换为整型（`int x = nullptr;` 错误） |
 | 比较 | `nullptr == nullptr` 为 `true`；与任何空指针比较为 `true` |
-| 大小 | `sizeof(std::nullptr_t) == sizeof(void*)`（通常 8 字位于 64 位系统） |
+| 大小 | `sizeof(std::nullptr_t) == sizeof(void*)`（通常 8 字节于 64 位系统） |
 | 布尔转换 | 可隐式转换为 `bool`，值为 `false` |
 | 条件上下文 | `if (nullptr)` 为 `false` |
 
@@ -2428,7 +2483,7 @@ constexpr byte& operator^=(byte& l, byte r) noexcept;
  * @brief   将 std::byte 转换为整数类型
  * @param   b  [IN] 待转换的字节
  * @return  对应的整数值
- * @note    模板参数 IntegerType 必须为无符号整型（否则编译错误）。
+ * @note    模板参数 IntegerType 必须为整型（有符号或无符号均可，否则编译错误）。
  *          定义于 <cstddef>。
  */
 template<class IntegerType>
@@ -2702,7 +2757,7 @@ float f{3.0};   // 3.0 可精确表示为 float
 | 8 | `sizeof` 对 VLA 的行为 | C99 中 VLA 的 `sizeof` 在运行时求值，不是编译期常量 | 避免依赖 VLA 的 `sizeof` 为常量；C++ 不支持 VLA |
 | 9 | `sizeof` 结果为无符号 | `sizeof` 返回 `size_t`（无符号），与有符号整数比较存在隐式转换风险 | `if (vec.size() > 0)` 而非 `if (vec.size() - 1 >= 0)` |
 | 10 | `std::vector<bool>` 代理对象 | `operator[]` 返回代理对象而非 `bool&`，泛型代码可能失效 | 使用 `std::vector<char>` 或 `std::deque<bool>` 替代 |
-| 11 | `float` 到 `int` 转换溢出 | 浮点值超出 `int` 范围时转换为 UB（C++）/ 实现定义（C） | 转换前检查范围 |
+| 11 | `float` 到 `int` 转换溢出 | 浮点值超出 `int` 范围时在 C/C++ 中均为 UB | 转换前检查范围 |
 | 12 | `wchar_t` 跨平台不一致 | Windows 上 16 位（UTF-16），Linux/macOS 上 32 位（UTF-32） | 内部统一使用 UTF-8；仅在平台特定代码中使用 `wchar_t` |
 | 13 | C 中字符字面量类型为 `int` | `sizeof('A')` 在 C 中为 4，在 C++ 中为 1 | 混合编程时注意此差异 |
 | 14 | `NULL` 重载歧义 | `NULL` 可能定义为 `0`（整型），导致调用 `f(int)` 而非 `f(void*)` | C++11 起一律使用 `nullptr`；C23 也推荐 `nullptr` |
@@ -2731,8 +2786,6 @@ float f{3.0};   // 3.0 可精确表示为 float
 | 16 | 使用列表初始化 `{}` 防止窄化转换，在编译期捕获精度丢失 | C++11 |
 
 基本数据类型是 C/C++ 程序与硬件之间的桥梁——理解每种类型的精确位宽、符号性、溢出行为和转换规则，是在任何平台上编写正确、高效、可移植代码的不可省略的第一步。
-
-现在我已经完整获取了第4章的所有内容。让我开始按照23+5条规则重写第4章。
 
 # 第4章 变量、常量与作用域 (C/C++)
 
@@ -2880,7 +2933,7 @@ int a5 = 40;         // 复制初始化（非列表）
 // 禁止窄化转换（Narrowing Conversion）(C++11)
 double d = 3.14;
 // int nd{d};        // 错误！double → int 是窄化转换
-int ok = d;          // 允许（复制初始化不检查窄化），但截断小数
+int ok = d;          // 允许（非列表初始化不适用窄化检查），但截断小数
 int ok2{static_cast<int>(d)};  // 显式转换后合法
 
 // 常量表达式窄化允许 (C++11)
@@ -2995,14 +3048,14 @@ S s2{};       // a == 0, b == 0（全部零初始化）
 
 | 条件 | C++11 | C++14 | C++17 | C++20 | C++23 |
 |------|-------|-------|-------|-------|-------|
-| 无用户提供（User-Provided）的构造函数 | ✓ | ✓ | ✓ | ✓ | — |
-| 无用户声明（User-Declared）的构造函数 | — | — | — | — | ✓（更严格） |
+| 无用户提供（User-Provided）的构造函数 | ✓ | ✓ | ✓ | —（收紧） | — |
+| 无用户声明（User-Declared）或继承的构造函数 | — | — | — | ✓（更严格） | ✓ |
 | 无私有/保护的非静态数据成员 | ✓ | ✓ | ✓ | ✓ | ✓ |
-| 无基类 | ✓ | ✓ | 允许公有非虚基类 | 允许基类（不可有虚基类） | 同 C++20 |
+| 无基类 | ✓ | ✓ | 允许公有非虚基类 | 同 C++17（禁止虚/私有/保护基类） | 同 C++20 |
 | 无虚函数 | ✓ | ✓ | ✓ | ✓ | ✓ |
-| 无默认成员初始化器（NSDMI） | — | — | 不允许 | 允许 | 允许 |
+| 默认成员初始化器（NSDMI） | 不允许 | 允许 | 允许 | 允许 | 允许 |
 
-C++23 的变化：C++23 将条件从"无用户提供的构造函数"收紧为"无用户声明的构造函数"。这意味着 `= default` 的构造函数在 C++23 中也会使类不再是聚合（C++20 中允许）。
+C++20 的变化（P1008R1）：将条件从"无用户提供的构造函数"收紧为"无用户声明或继承的构造函数"。这意味着 `= default` 或 `= delete` 的构造函数也会使类不再是聚合（C++17 中 `= default` 仍允许）。C++23 沿用 C++20 规则。
 
 指定初始化器（Designated Initializers）在 C99 和 C++20 中都支持，但规则有重要差异：
 
@@ -3577,8 +3630,8 @@ int arr[n];                   // 合法：n 是编译期常量
 | C++11 | 基本只能包含一条 `return` 语句（可有 `typedef`、`static_assert`、空语句） |
 | C++14 | 允许局部变量、循环（`for`/`while`）、分支（`if`/`switch`）；不可有 `goto`、`try`、静态/线程局部变量、未初始化变量 |
 | C++17 | 支持 `constexpr` Lambda；`if constexpr` 编译期分支 |
-| C++20 | 允许 `constexpr` 虚函数；允许 `constexpr` 动态内存分配（`new`/`delete`，须在常量求值结束前释放）；`std::vector`/`std::string` 可在编译期使用；允许 `try-catch`（但不可抛出）；允许 `union` 活跃成员切换；允许 `reinterpret_cast`（受限） |
-| C++23 | 允许 `constexpr` 函数中使用 `static` 局部变量（受限）；`if consteval` 检测编译期上下文；允许 `constexpr` 异常抛出和捕获 |
+| C++20 | 允许 `constexpr` 虚函数；允许 `constexpr` 动态内存分配（`new`/`delete`，须在常量求值结束前释放）；`std::vector`/`std::string` 可在编译期使用；允许 `try-catch`（但常量求值中不可抛出）；允许 `union` 活跃成员切换。注意：`reinterpret_cast` 仍不允许出现在常量表达式中 |
+| C++23 | `if consteval` 检测当前是否处于**明显常量求值上下文**（manifestly constant-evaluated context），其 true 分支本身构成**立即函数上下文**；允许 `constexpr` 函数中的 `static constexpr` 变量（P2647R1）；P2448R2 放宽部分限制（如不再要求 `constexpr` 函数必须存在可常量求值的调用）。常量求值中抛出异常仍不合法 |
 
 ```cpp
 // C++14 constexpr 函数 (C++14)
@@ -3625,26 +3678,46 @@ C++17 前，类内 `static constexpr` 成员若被 ODR-use（如取地址），�
 
 ### 4.5.3 `consteval` (C++20)
 
-`consteval` 声明立即函数（Immediate Function）：每次调用必须在编译期求值，否则编译错误。
+`consteval` 声明立即函数（Immediate Function）：每次调用必须在编译期求值，否则编译错误。注意：这并不要求调用出现在 `constexpr` 变量初始化中——只要实参是常量表达式，普通语句中的调用也会立即在编译期求值（结果可用于运行时变量）。
 
 ```cpp
 consteval int cube(int x) { return x * x * x; }
 
-constexpr int a = cube(3);   // OK：编译期调用
-// int b = cube(5);          // 错误！consteval 函数不可在运行时调用
+constexpr int a = cube(3);   // OK：编译期求值
+int b = cube(5);             // OK！实参是常量表达式，调用立即在编译期求值
+int n = 5;
+// int c = cube(n);          // 错误！实参非常量表达式，无法在编译期求值
 
 // 对比 constexpr：
 constexpr int sq(int x) { return x * x; }
-int c = sq(5);               // OK：constexpr 函数可在运行时调用
+int d = sq(n);               // OK：constexpr 函数可在运行时求值
 ```
 
 | 对比项 | `constexpr` 函数 | `consteval` 函数 |
 |--------|-------------------|-------------------|
 | 编译期调用 | ✓ | ✓ |
-| 运行时调用 | ✓ | ✗（编译错误） |
-| 取地址 | ✓ | ✗（无运行时实体） |
+| 运行时求值 | ✓ | ✗（实参非常量表达式时编译错误） |
+| 取地址 | ✓ | 受限：可在立即函数/常量求值内部取地址，但指针或引用不得逃出常量表达式求值 |
 | 可用作虚函数 | ✓（C++20） | ✗ |
 | 用途 | 通用常量计算 | 强制编译期求值（如生成编译期唯一 ID、编译期字符串哈希） |
+
+**立即调用与取地址的边界** (C++20)
+
+`consteval` 函数并非"没有地址"，而是**不能把地址带出常量求值**。下面三条写法的差别是理解 `consteval` 的关键：
+
+```cpp
+consteval int f() { return 42; }
+
+int x = f();                 // OK：立即调用，编译期求值，结果可赋给运行时变量
+// constexpr auto p = &f;   // 错误：函数指针逃出常量表达式求值
+consteval int g() {         // OK：在立即函数内部取地址并立即使用
+    auto p = &f;
+    return p();             // 42
+}
+static_assert(g() == 42);
+```
+
+判断口诀：**调用看实参是否为常量表达式，取地址看地址是否逃出常量求值**。
 
 ```cpp
 // consteval 典型用途：编译期字符串哈希 (C++20)
@@ -5178,7 +5251,7 @@ sizeof...(pack)    // 参数包中元素个数 (C++11)
 | 不完整类型 | 不可使用（前向声明的类、`void`） |
 | 引用 | 返回所引用对象的大小（非引用本身） |
 | 静态成员 | 不计入类的 `sizeof` |
-| 虚函数 | 含虚函数的类通常多一个 vptr（8 字位于 64 位系统） |
+| 虚函数 | 含虚函数的类通常多一个 vptr（8 字节于 64 位系统） |
 
 ```cpp
 int arr[10];
@@ -5392,6 +5465,25 @@ int main() {
 ```
 
 成员指针在泛型编程中有重要应用：`std::invoke`（C++17）统一调用、`std::ranges::sort` 的投影参数（C++20）、`std::mem_fn`（C++11）等。运算符重载完整讨论见 [第18章 运算符重载 (C++)](#第18章-运算符重载-c)。
+
+** `->*` 可重载，且不限于成员函数** (C++)
+
+`.*` 不可重载，但 `->*` 可以：它既可作为非静态成员函数，也可作为非成员函数（至少一个操作数为类类型即可）。这一点与 `->` 不同——`->` 必须是非静态成员函数。
+
+```cpp
+struct Node { int value; };
+struct Handle { Node* p; };
+
+// 非成员 operator->*：让自定义句柄支持 "句柄 ->* 成员指针" 语法
+int operator->*(Handle h, int Node::* pm) { return h.p->*pm; }
+
+Node n{42};
+Handle h{&n};
+int Node::* pm = &Node::value;
+int v = h->*pm;    // 42
+```
+
+内置 `p->*pm` 要求左操作数为指向类类型的指针；重载后左操作数可以是任意类类型（如迭代器、智能指针代理），返回类型也不受限。
 
 ## 5.13 三路比较 `<=>` (C++20)
 
@@ -5652,8 +5744,6 @@ bool all_true(Preds... preds) {
 | 16 | 用户定义字面量后缀以 `_` 开头，避免与标准库后缀冲突 | C++11 |
 
 运算符与表达式是 C/C++ 程序的计算引擎——从 C89 的基础算术到 C++20 的三路比较与 `std::bit_cast`，每一代标准的演进都在让表达式更安全、更精确、更具表达力；掌握优先级规则、理解求值顺序保证、善用现代类型转换与位操作工具，是编写正确且高效 C/C++ 代码的基本功。
-
-现在我已经完整获取了第6章的所有内容。让我开始重写第6章。
 
 # 第6章 语句与流程控制 (C/C++)
 
@@ -5952,7 +6042,7 @@ auto get_value(T t) {
 
 ### 6.2.4 `if consteval` (C++23)
 
-C++23 引入 `if consteval`，用于在函数内部检测当前是否处于编译期求值上下文（Constant Evaluation Context）。它不需要用户提供条件表达式，而是由编译器自动判断。
+C++23 引入 `if consteval`，用于检测当前语句是否处于**明显常量求值上下文**（Manifestly Constant-Evaluated Context，即常量表达式、常量初始化、`constexpr if` 条件、立即调用等强制编译期求值的场合）。它不需要用户提供条件表达式，而是由编译器自动判断；其 true 分支是**立即函数上下文**（Immediate Function Context），在其中调用 `consteval` 函数不要求实参本身是常量表达式。
 
 **语法**
 
@@ -6003,7 +6093,28 @@ int b = compute(10);            // 运行时：走 fast_approx
 | 条件来源 | 用户提供的编译期常量表达式 | 编译器自动检测"是否在编译期求值中" |
 | 用途 | 根据类型/值选择不同的代码路径 | 根据求值时机选择不同的算法 |
 | 未选中分支 | 不实例化（模板中） | 不执行（但必须编译通过） |
-| 可用位置 | 任何函数 | 仅 `constexpr` / `consteval` 函数内 |
+| 可用位置 | 任何函数 | 任何函数（在普通非 `constexpr` 函数中条件恒为假，恒走 `else` 分支；编译期路径只在常量求值中才有意义） |
+
+**两个容易混淆的边界** (C++23)
+
+```cpp
+consteval int sq(int x) { return x * x; }
+
+// 1) 立即函数上下文：true 分支内可把"运行时形参"传给 consteval 函数
+constexpr int wrapper(int x) {
+    if consteval { return sq(x); }   // OK：分支本身构成立即函数上下文
+    else         { return x * x; }
+}
+static_assert(wrapper(4) == 16);
+
+// 2) 普通函数中 if consteval 恒为假，只能走 else
+int always_runtime(int x) {
+    if consteval { return 1; }       // 永不执行
+    else         { return x; }       // 恒走这里
+}
+```
+
+注意 `if consteval` 与 `std::is_constant_evaluated()` 的区别：前者是语句且自带立即函数上下文语义，后者只是返回一个 `bool`，其所在分支仍要求 `consteval` 调用的实参是常量表达式。
 
 ### 6.2.5 `switch` / `case` / `default`
 
@@ -6498,30 +6609,38 @@ void process_all() {
 | 避免悬垂 | 将临时容器绑定到初始化语句中的变量，确保循环期间有效 |
 | 资源管理 | 任何 RAII 对象均可在此声明，生命周期与循环一致 |
 
-### 6.3.6 `for constexpr` (C++23)
+### 6.3.6 编译期循环与 `for constexpr` 辨析 (C++14/23)
 
-C++23 引入编译期范围 `for` 循环（P2448R2），允许在常量求值上下文中使用范围 `for`：
+编译期遍历的正确做法是：在 `constexpr` 函数（或 `constexpr` Lambda）内使用普通循环或范围 `for`，只要整个调用处于常量求值上下文即可。范围 `for` 自 C++14 起可用于 `constexpr` 函数：
 
 ```cpp
-// C++23：编译期范围 for (C++23)
-constexpr int arr[] = {1, 2, 3};
-constexpr int sum = []() {
+// 编译期范围 for：constexpr 函数 + 普通范围 for (C++14)
+constexpr int sum_array() {
+    constexpr int arr[] = {1, 2, 3};
     int s = 0;
-    for constexpr (int x : arr) {  // 编译期循环
+    for (int x : arr) {   // 普通范围 for，在常量求值中展开
         s += x;
     }
+    return s;
+}
+static_assert(sum_array() == 6);
+
+// constexpr Lambda 写法 (C++17)
+constexpr int sum = []() {
+    constexpr int arr[] = {1, 2, 3};
+    int s = 0;
+    for (int x : arr) { s += x; }
     return s;
 }();
 static_assert(sum == 6);
 ```
 
-| 属性 | 说明 |
+| 要点 | 说明 |
 |------|------|
-| 引入版本 | C++23（P2448R2） |
-| 语法 | `for constexpr (declaration : range)` |
-| 要求 | 循环必须在常量求值上下文中使用；范围必须为常量表达式 |
-| 循环变量 | 每次迭代为 `constexpr` 变量 |
-| 限制 | 循环体内不可有运行时副作用（如 I/O） |
+| 语法 | 无 `for constexpr` 关键字组合；循环写在 `constexpr` 函数内即可 |
+| 引入版本 | `constexpr` 函数内的循环自 C++14 起合法（C++11 的 `constexpr` 函数体基本仅限单条 `return`） |
+| C++23 相关 | P2448R2 放宽部分 `constexpr` 限制（如不再要求函数存在可常量求值的调用），与循环语法无关 |
+| 限制 | 常量求值路径中不可有运行时副作用（如 I/O）或未定义行为 |
 
 ### 6.3.7 无限循环
 
@@ -6551,7 +6670,7 @@ while (true) {
 | 无限循环 | `for (;;)` 或 `while (true)` | 依团队规范 |
 | 需要索引 + 元素 | `for` 或 C++20 `std::views::enumerate` | 范围 `for` 无内置索引 |
 | 需要锁保护整个遍历 | C++20 范围 `for` + 初始化语句 | 锁的生命周期与循环绑定 |
-| 编译期遍历 | `for constexpr`（C++23） | 编译期求值上下文 |
+| 编译期遍历 | `constexpr` 函数内的普通循环/范围 `for`（C++14） | 常量求值上下文 |
 
 ## 6.4 跳转语句
 
@@ -6756,7 +6875,7 @@ auto get_val() {
 | `for` | 循环语句 | C/C++ | 三段式循环 |
 | 范围 `for` | 循环语句 | C++11 | 基于迭代器的遍历 |
 | `for (init; decl : range)` | 循环语句 | C++20 | 带初始化语句的范围 `for` |
-| `for constexpr` | 循环语句 | C++23 | 编译期范围 `for` |
+| `constexpr` 函数内的循环 | 循环语句 | C++14 | 编译期求值中的循环（标准无 `for constexpr` 语法） |
 | `break` | 跳转语句（Jump Statement） | C/C++ | 跳出最内层循环/switch |
 | `continue` | 跳转语句 | C/C++ | 跳过本次迭代 |
 | `goto` | 跳转语句 | C/C++ | 无条件跳转到标签 |
@@ -6793,7 +6912,7 @@ auto get_val() {
 │   ├── for (C/C++)
 │   ├── 范围 for (Range-Based For) (C++11)
 │   ├── for (init; decl : range) (C++20)
-│   └── for constexpr (decl : range) (C++23)
+│   └── constexpr 函数内的范围 for (C++14)
 ├── 跳转语句 (Jump Statement)
 │   ├── break (C/C++)
 │   ├── continue (C/C++)
@@ -8489,7 +8608,7 @@ swap_int(&x, &y);  /* x=7, y=3 */
  *          void process(int arr[10], size_t len)
  *          void process(int arr[], size_t len)
  *          void process(int* arr, size_t len)
- *          sizeof(arr) 在函数内为指针大小（8 字位于 64 位系统），非数组大小。
+ *          sizeof(arr) 在函数内为指针大小（8 字节于 64 位系统），非数组大小。
  */
 void process(int arr[10], size_t len) {
     /* sizeof(arr) == sizeof(int*)，不是 10 * sizeof(int) */
@@ -9184,7 +9303,7 @@ Calculator* p = &calc;
 int r2 = (p->*fn)(10, 3);    // 13（指针 ->* 成员函数指针）
 ```
 
-注意：成员函数指针的优先级低于函数调用，必须加括号：`(calc.*fn)(3, 4)` 而非 `calc.*fn(3, 4)`。详见 [5.10 成员指针运算符 `.*` 和 `->*`](#510-成员指针运算符--和-)。
+注意：成员函数指针的优先级低于函数调用，必须加括号：`(calc.*fn)(3, 4)` 而非 `calc.*fn(3, 4)`。详见 [5.12 成员访问运算符](#512-成员访问运算符)。
 
 **函数指针作为回调参数** (C/C++)
 
@@ -10486,7 +10605,7 @@ void f(int *arr);     /* 同上 */
 
 | 规则 | 说明 |
 |------|------|
-| 第一维信息丢失 | 函数内 `sizeof(arr)` 为指针大小（8 字位于 64 位系统），非数组大小 |
+| 第一维信息丢失 | 函数内 `sizeof(arr)` 为指针大小（8 字节于 64 位系统），非数组大小 |
 | 多维数组仅第一维可省略 | `void g(int mat[][4], int rows)` |
 | 必须额外传递长度 | 或使用 C++ 模板 / `std::span`（C++20） |
 
@@ -11109,10 +11228,6 @@ int main(void) {
 | 15 | `std::array` 空数组（N==0）不可调用 `front()` / `back()` / `operator[]` | C++11 |
 
 数组是 C/C++ 内存模型的直接体现——理解数组的连续存储保证、退化规则、指针算术的精确语义以及 `std::array` 的零开销抽象，是掌握整个 C/C++ 类型系统和安全编程的基石；在此基础上，`std::vector`、`std::span`、`std::mdspan` 等现代设施才能真正发挥其设计意图。
-
-Based on my thorough analysis of the document, I'll now produce the complete rewrite of Chapter 10. Here is the full chapter:
-
----
 
 # 第10章 C 风格字符串与 std::string (C/C++)
 
@@ -13329,7 +13444,7 @@ int *p5;            // 危险：未初始化
 | 自动存储期（Automatic Storage Duration）（局部变量） | **不初始化**（值不确定） | 读取为 UB |
 | 动态分配（`malloc`） | 不初始化 | 详见 [12.1.1 C 方式：malloc / calloc / realloc / free (C)](#1211-c-方式malloc--calloc--realloc--free-c) |
 | 动态分配（`calloc`） | 零初始化 | |
-| 动态分配（`new T`） | 默认初始化（内置类型不确定） | 详见 [12.1.2 C++ 方式：new / delete] / delete[]](#952-c-方式new--delete-c98) |
+| 动态分配（`new T`） | 默认初始化（内置类型不确定） | 详见 [12.1.2 C++ 方式：new / delete / new[] / delete[] (C++)](#1212-c-方式new--delete--new--delete-c) |
 | 动态分配（`new T()`） | 值初始化（零） | |
 
 ### 11.1.5 空指针：`NULL` vs `nullptr`
@@ -13646,7 +13761,7 @@ vp = &d;          /* OK：重新指向其他类型 */
 | 不可存储函数指针 | ISO 标准不保证函数指针与 `void*` 可互转（POSIX 要求可） |
 | 不可解引用 | 必须先转换为具体类型指针 |
 | 不可做算术 | ISO 标准禁止（GCC 扩展允许，视为 `char*`） |
-| 大小 | 与所有对象指针大小相同（通常 8 字位于 64 位系统） |
+| 大小 | 与所有对象指针大小相同（通常 8 字节于 64 位系统） |
 
 ### 11.4.2 C 与 C++ 的关键差异
 
@@ -13959,7 +14074,7 @@ C++ 引入引用（Reference，详见 [第13章 引用与移动语义 (C++)](#�
 | 是否占用存储 | 是（存储地址） | 实现定义（通常编译为指针，但语义上非对象） |
 | 算术运算 | ✓ | ✗ |
 | 多级间接 | ✓（`T**`） | ✗（无"引用的引用"，引用折叠除外） |
-| `sizeof` | 指针大小（8 字位于 64 位系统） | 所指对象大小 |
+| `sizeof` | 指针大小（8 字节于 64 位系统） | 所指对象大小 |
 | 数组 | 可指向数组（退化） | 可绑定到数组（`T (&arr)[N]`） |
 | 函数参数 | 需检查空、语法繁琐 | 安全、简洁 |
 | 可选语义 | ✓（`nullptr` 表示无） | ✗（需 `std::optional<T>` 或指针） |
@@ -14157,10 +14272,6 @@ int main(void) {
 | 13 | `void*` 在 C++ 中必须显式转换；在 C 中谨慎使用避免类型错配 | C/C++ |
 
 指针是 C/C++ 内存模型的直接映射——理解指针算术的精确语义、`const` 限定的层次组合、`void*` 的类型擦除边界以及成员指针的特殊性，是编写正确、安全、高效 C/C++ 代码的基石；在此基础上，智能指针和标准库容器才能真正发挥其设计意图，将手动内存管理的风险降至最低。
-
-现在我已经完整读取了第12章的所有内容。下面按照23+5条规则进行重写。
-
----
 
 # 第12章 动态内存和智能指针 (C++11+)
 
@@ -17736,22 +17847,33 @@ struct Pair {
 Pair p{1, 3.14};  // CTAD：推导为 Pair<int, double>
 ```
 
-### 14.2.6 C++23 聚合体的增强 (C++23)
+### 14.2.6 聚合体与构造函数的常见误区 (C++20/23)
+
+一个常见误区是认为 `= default` / `= delete` 的构造函数不影响聚合身份。事实上自 C++20 起（P1008R1），**任何用户声明的构造函数（包括 `= default` 和 `= delete`）都会使类不再是聚合**：
 
 ```cpp
-// C++23：聚合体可包含 = delete 的构造函数 (C++23)
+#include <type_traits>
+
+// C++20 起：用户声明的构造函数使类不再是聚合 (C++20)
 struct NonCopyable {
     int x;
-    NonCopyable(const NonCopyable&) = delete;  // C++23 仍为聚合
-    NonCopyable() = default;
+    NonCopyable(const NonCopyable&) = delete;  // 用户声明 → 非聚合
+    NonCopyable() = default;                   // 用户声明 → 非聚合
 };
+static_assert(!std::is_aggregate_v<NonCopyable>);  // C++20 起为 true
+// NonCopyable nc{1};   // 错误！C++20 起不能聚合初始化
+NonCopyable nc{};       // OK：调用默认构造函数
 
-// C++23：static operator() 与聚合体 (C++23)
+// 静态成员函数（含 static operator()）不影响聚合身份 (C++23)
 struct Adder {
     int offset;
     static int operator()(int a, int b) { return a + b; }  // 无状态调用
 };
+static_assert(std::is_aggregate_v<Adder>);  // true：无构造函数、无虚函数
+Adder a{10};            // OK：聚合初始化
 ```
+
+> 若需要"不可拷贝的聚合"，C++20 起无法通过 `= delete` 拷贝构造函数实现（那会破坏聚合身份）；此时应改用常规类，或接受聚合体的默认可拷贝性。
 
 ## 14.3 聚合初始化
 
@@ -17763,10 +17885,11 @@ struct Adder {
 
 | 标准 | 聚合条件 |
 |---|---|
-| C++11 | 无用户提供的（User-Provided）构造函数、无私有/保护非静态数据成员、无基类、无虚函数 |
-| C++14 | 同上（允许 `constexpr` 成员初始值设定项，NSDMI） |
-| C++17 | 放宽：允许公有基类（基类也须为聚合，非虚继承） |
-| C++20 | 进一步放宽：允许用户声明的构造函数（`= default` 或 `= delete`）；允许成员初始值设定项；允许聚合包含聚合基类 |
+| C++11 | 无用户提供的（User-Provided）构造函数、无私有/保护非静态数据成员、无基类、无虚函数、无默认成员初始化器（NSDMI） |
+| C++14 | 放宽：允许默认成员初始化器（NSDMI） |
+| C++17 | 放宽：允许公有非虚基类（禁止虚/私有/保护基类） |
+| C++20 | 收紧：无用户声明或继承的构造函数（`= default` / `= delete` 也不行）；其余同 C++17 |
+| C++23 | 同 C++20 |
 
 ```cpp
 #include <string>
@@ -17787,13 +17910,19 @@ struct Base { int x; };
 struct Derived : Base { int y; };
 Derived d{{10}, 20};  // OK：先初始化基类子对象，再初始化成员
 
-// C++20：允许默认构造函数 (C++20)
-struct WithDefault {
+// C++14：允许默认成员初始化器（NSDMI）(C++14)
+struct WithNSDMI {
     int a = 1;
     double b = 2.0;
-    WithDefault() = default;  // C++20 仍为聚合
 };
-WithDefault wd{10, 20.0};  // OK (C++20)
+WithNSDMI wd{10, 20.0};  // OK：NSDMI 不影响聚合身份 (C++14)
+
+// 注意：C++20 起 = default 的构造函数使类不再是聚合 (C++20)
+struct WithDefault {
+    int a = 1;
+    WithDefault() = default;   // 用户声明 → 非聚合
+};
+// WithDefault wd2{10};        // 错误！C++20 起不可聚合初始化
 ```
 
 ### 14.3.2 `std::is_aggregate` (C++17)
@@ -22544,10 +22673,6 @@ struct Widget {
 
 特殊成员函数是 C++ 类设计的核心机制——理解编译器何时生成、何时抑制、何时删除这些函数，并掌握零法则/五法则的设计哲学，是编写安全、高效、现代 C++ 代码的基石。
 
-现在我已经完整读取了第18章的所有内容。下面按照23+5条规则进行重写。
-
----
-
 # 第18章 运算符重载 (C++)
 
 运算符重载（Operator Overloading）是 C++ 的一项关键特性，它允许开发者为用户定义类型（User-Defined Type）定制大多数运算符的行为。通过合理地重载运算符，自定义类型能够像内置类型（Built-in Type）一样自然地参与表达式，从而大幅提升代码的可读性和抽象能力。本章系统讲解可重载与不可重载的运算符、成员与非成员重载的选择、常用运算符的实现范式，并涵盖 C++20 的三路比较运算符（Three-Way Comparison Operator）`<=>` 以及 C++23 的多维下标（Multidimensional Subscript）支持。
@@ -22565,7 +22690,7 @@ struct Widget {
 | 比较 | `==` `!=` `<` `>` `<=` `>=` | C++20 起可由 `<=>` 自动生成 |
 | 三路比较 (C++20) | `<=>` | 自动生成其他比较 |
 | 自增自减 | `++` `--` | 前缀/后缀 |
-| 成员访问 | `*` `->` `->*` | 必须为成员 |
+| 成员访问 | `*` `->` `->*` | `->` 必须为成员；`->*` 可为成员或非成员；`*`（解引用）二者皆可 |
 | 下标 | `[]` | 必须为成员；C++23 起支持多参数 |
 | 函数调用 | `()` | 必须为成员 |
 | 逗号 | `,` | 不推荐重载 |
@@ -22609,7 +22734,7 @@ struct Widget {
 | `[]` | 成员（必须） | 下标必须是成员 |
 | `()` | 成员（必须） | 函数调用必须是成员 |
 | `->` | 成员（必须） | 成员访问必须是成员 |
-| `->*` | 成员（必须） | 成员指针访问必须是成员 |
+| `->*` | 成员或非成员 | 至少一个操作数为类类型即可；非成员形式便于为第三方句柄/智能指针类型补充支持 |
 | `operator T()` | 成员（必须） | 类型转换必须是成员 |
 | `+=` `-=` `*=` 等 | 成员（推荐） | 修改左操作数 |
 | `++` `--` | 成员（推荐） | 修改自身 |
@@ -27697,10 +27822,10 @@ int main() {
 /*
  * @brief   整型概念（简单概念）
  * @tparam  T   被约束的类型
- * @note    使用标准库 std::is_integral_v 定义。
+ * @note    使用标准库 std::is_integral_v 定义（需 <type_traits>）；等价概念 std::integral<T> 定义于 <concepts>。
  */
 template<typename T>
-concept Integral = std::is_integral_v<T>;
+concept Integral = std::is_integral_v<T>;  // 自定义概念；标准库已有等价的 std::integral<T>
 
 /*
  * @brief   可加概念（requires 表达式）
@@ -28289,18 +28414,18 @@ int main() {
 
 | 特性 | 预期效果 | 状态 |
 |------|----------|------|
-| 静态反射（Static Reflection） | 编译期遍历类型成员、获取名称、生成代码 | 提案中（P2996） |
+| 静态反射（Static Reflection） | 编译期遍历类型成员、获取名称、生成代码 | C++26（P2996） |
 | 模式匹配（Pattern Matching） | 与 `std::variant` 和模板重载深度结合 | 提案中（P1371） |
 | 编译期容器/算法 | `std::vector` / `std::string` 完全支持 `constexpr` | 部分已实现（C++20） |
 | 契约（Contracts） | 函数前置/后置条件的编译期检查 | 提案中（P2900） |
-| `@` / `$` 反射语法 | 编译期代码生成 | 提案中 |
+| 反射运算符 `^^` | 编译期获取类型/成员信息（静态反射） | C++26（P2996） |
 
 ```cpp
-// C++26 展望（伪代码，非标准）
+// C++26 静态反射示意（基于 P2996 提案，语法以最终标准为准）
 // 静态反射示例
 // template<typename T>
 // void print_members(const T& obj) {
-//     constexpr auto members = ^T; // 获取 T 的反射信息
+//     constexpr auto members = ^^T; // ^^ 反射运算符：获取 T 的反射信息
 //     [:expand(members):](auto member) {
 //         std::cout << name_of(member) << ": " << obj.[:member:] << '\n';
 //     };
@@ -29526,7 +29651,7 @@ int main() {
 
 | 特性 | 预期效果 | 状态 |
 |------|----------|------|
-| 静态反射（Static Reflection） | 编译期遍历类型成员、获取名称、生成代码 | 提案中（P2996） |
+| 静态反射（Static Reflection） | 编译期遍历类型成员、获取名称、生成代码 | C++26（P2996） |
 | `^^T`（反射运算符） | 获取类型的反射信息（`std::meta::info`） | 提案中 |
 | `[: ... :]`（注入/拼接） | 将反射信息注入为代码 | 提案中 |
 | `std::meta` 命名空间 | 反射操作的标准库 | 提案中 |
@@ -29534,11 +29659,11 @@ int main() {
 | 契约（Contracts） | 函数前置/后置条件的编译期检查 | 提案中（P2900） |
 
 ```cpp
-// C++26 展望（伪代码，非标准）
+// C++26 静态反射示意（基于 P2996 提案，语法以最终标准为准）
 // 静态反射示例
 // template<typename T>
 // void print_members(const T& obj) {
-//     constexpr auto members = ^T;  // 获取 T 的反射信息
+//     constexpr auto members = ^^T;  // ^^ 反射运算符：获取 T 的反射信息
 //     [:expand(members):](auto member) {
 //         std::cout << name_of(member) << ": " << obj.[:member:] << '\n';
 //     };
@@ -29643,7 +29768,7 @@ int main() {
 │  consteval auto table = make_table();                                │
 │       ↓（约束清晰、能力扩展）                                         │
 │  C++26（预期）：静态反射                                              │
-│  constexpr auto members = ^T;                                        │
+│  constexpr auto members = ^^T;                                       │
 │  [:expand(members):](auto m) { ... }                                 │
 └─────────────────────────────────────────────────────────────────────┘
 ```
@@ -55648,7 +55773,7 @@ void dispatch(int opcode, int operand) {
 
 性能优化是一门权衡的艺术。核心思维模型可归纳为三个层次：第一层是算法（选择正确的 O 复杂度）；第二层是权衡（空间换时间、精度换效率、复杂度换速度）；第三层是硬件（缓存、SIMD、ILP、分支预测）。绝大多数性能问题在前两层即可解决；只有真正的热点代码才需要深入第三层。始终记住：没有免费的午餐——每种优化都有代价，工程师的职责是在数据驱动下做出最合适的权衡。
 
-# 第六部分：总结与最佳实践
+# 第七部分：总结与最佳实践
 
 # 第39章 总结 (C/C++)
 
@@ -55658,42 +55783,46 @@ void dispatch(int opcode, int operand) {
 
 ```
 C/C++ 知识体系
-├── 第一部分：语言基础（第1~9章）
-│   ├── 基础语法（类型、控制流、指针、数组、函数）
-│   ├── 复合类型（结构体、联合体、枚举、位域）
-│   ├── 存储类与生命周期（static、extern、寄存器、VLA）
-│   └── 预处理与编译模型
-├── 第二部分：C++ 核心（第10~19章）
-│   ├── 类与对象（构造/析构、运算符重载、继承、多态）
-│   ├── 移动语义与完美转发
-│   ├── 智能指针与 RAII
-│   ├── 类型系统与转换
-│   └── 异常处理
-├── 第三部分：泛型编程（第20~25章）
-│   ├── 函数模板与类模板
-│   ├── 模板特化与 SFINAE
-│   ├── Concepts (C++20)
-│   ├── 模板元编程与编译期计算
-│   └── 变参模板与折叠表达式
-├── 第四部分：标准库（第26~34章）
-│   ├── 容器 / 算法 / 迭代器 / Ranges
-│   ├── 字符串 / I/O / 文件系统 / 格式化
-│   ├── 时间 / 随机数 / 位操作
-│   └── 并发设施（线程、原子、互斥、条件变量）
-├── 第五部分：高级主题（第35~38章）
+├── 第一部分：核心基础（第1~8章）
+│   ├── 语言概述 / 标识符与关键字 / 基本数据类型
+│   ├── 变量、常量与作用域 / 运算符与表达式
+│   ├── 语句与流程控制 / 预处理与宏
+│   └── 函数详解（重载、Lambda、函数指针）
+├── 第二部分：复合类型、内存管理与异构数据（第9~15章）
+│   ├── 数组 / 字符串 / 指针
+│   ├── 动态内存与智能指针 / 引用与移动语义
+│   ├── 结构体、联合与枚举
+│   └── 类型安全容器（optional/variant/expected）
+├── 第三部分：面向对象、泛型与元编程（第16~22章）
+│   ├── 类 / 特殊成员函数 / 运算符重载
+│   ├── 继承、多态与对象模型
+│   ├── 模板基础与进阶 / Concepts (C++20)
+│   └── 编译期编程与元编程
+├── 第四部分：错误处理与并发（第23~29章）
+│   ├── C 风格错误处理 / C++ 异常
+│   ├── 线程 / 异步任务 / 同步原语
+│   ├── 原子操作、内存模型与无锁编程
+│   └── 协程 (C++20)
+├── 第五部分：标准库与现代化工具（第30~34章）
+│   ├── 容器 / 迭代器与算法 / Ranges
+│   ├── 时间与日期 / 文件系统
+│   └── 位操作 / 随机数 / 实用组件
+├── 第六部分：编译、链接与工程实践（第35~38章）
 │   ├── 编译链接 / ODR / 模块 / ABI
 │   ├── C/C++ 混合编程 / 跨平台
 │   └── 性能分析与优化
-└── 第六部分：总结（第39章）
+└── 第七部分：总结与最佳实践（第39章）
 ```
 
 | 部分 | 章节范围 | 核心主题 | 前置依赖 |
 |------|----------|----------|----------|
-| 第一部分 | 1–9 | C 语言基础 | 无 |
-| 第二部分 | 10–19 | C++ 面向对象与资源管理 | 第一部分 |
-| 第三部分 | 20–25 | 泛型编程与模板 | 第二部分 |
-| 第四部分 | 26–34 | 标准库与并发 | 第二、三部分 |
-| 第五部分 | 35–38 | 工程实践与性能 | 全部前置 |
+| 第一部分：核心基础 | 1–8 | 词法、类型、表达式、语句、预处理、函数 | 无 |
+| 第二部分：复合类型、内存管理与异构数据 | 9–15 | 数组、字符串、指针、智能指针、移动语义、结构体/联合/枚举、类型安全容器 | 第一部分 |
+| 第三部分：面向对象、泛型与元编程 | 16–22 | 类、特殊成员函数、运算符重载、继承多态、模板、编译期编程 | 第一、二部分 |
+| 第四部分：错误处理与并发 | 23–29 | 错误码、异常、线程、异步、同步原语、原子操作、协程 | 第一至三部分 |
+| 第五部分：标准库与现代化工具 | 30–34 | 容器、迭代器与算法、时间日期、文件系统、实用组件 | 第一至三部分 |
+| 第六部分：编译、链接与工程实践 | 35–38 | 编译链接模型、混合编程、跨平台、性能优化 | 全部前置 |
+| 第七部分：总结与最佳实践 | 39 | 知识图谱、核心理念、学习路径 | 全部前置 |
 
 ## 39.2 核心理念
 
