@@ -62,6 +62,8 @@ $ cd src && ./md_auto_gen.sh
 - [Linux IPC示例代码](./code/linux_ipc)
 - [FFmpeg批量压制脚本-Linux](./code/video_convert/video_convert.sh)
 - [FFmpeg批量压制脚本-Windows](./code/video_convert/video_convert.ps1)
+- [FFmpeg批量探测脚本-Linux](./code/video_probe/video_probe.sh)
+- [FFmpeg批量探测脚本-Windows](./code/video_probe/video_probe.ps1)
 
 ## 版权声明
 
