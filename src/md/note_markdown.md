@@ -1735,12 +1735,19 @@ classDiagram
 
 * 输出格式(mdbook不支持)
     * 可以使用 [puppeteer](http://puppeteerjs.com/) 设置PDF生成格式
-    * 文件顶部加上下面代码表示A4横向打印
+    * 文件顶部加上下面代码表示A4横向打印（注意缩进）
         ```
         ---
         puppeteer:
-        format: "A4"
-        landscape: true
+          format: "A4"
+          landscape: true
+        ---
+        ```
+    * 文件顶部加上下面代码PDF可生成书签（注意缩进）
+        ```
+        ---
+        puppeteer:
+          outline: true
         ---
         ```
 
@@ -1932,7 +1939,20 @@ table thead th {
 
 `crossnote` 即是 `VSCode` 中的插件 `Markdown Preview Enhanced` 的核心，可以使用脚本(环境配置脚本中也有说明)自动生成html/pdf/epub等文件。
 
-注：文件太大可能导致渲染超时，此时需要去掉puppeteerWaitForTimeout上的注释并修改为合适的值。
+* 文件顶部加上下面代码PDF可生成书签（注意缩进）
+    ```
+    ---
+    puppeteer:
+      outline: true
+    ---
+    ```
+* 也可以修改crossnote模块源码全局设置pdf可以生产书签
+    ```
+    cd ~/node_modules/crossnote
+    sed -i 's/printBackground:this\.notebook\.config\.printBackground,\.\.\.le||re||{},path:N/printBackground:this.notebook.config.printBackground,outline:true,...le||re||{},path:N/' out/esm/index.mjs
+    ```
+
+* 文件太大可能导致渲染超时，此时需要去掉puppeteerWaitForTimeout上的注释并修改为合适的值。
 
 ```sh
 #!/bin/bash
@@ -1992,56 +2012,75 @@ do
 done
 
 cat <<'EOF' >$js
+// CJS
 const { Notebook } = require('crossnote');
 
+// ESM
+// import { Notebook } from "crossnote"
+
+// args
 const [, , mdpath, mdname, choice] = process.argv;
 mdchoice = parseInt(choice)
 
 async function main() {
-    const notebook = await Notebook.init({
-        notebookPath: mdpath,
-        config: {
-            previewTheme: 'github-light.css',
-            mathRenderingOption: 'KaTeX',
-            codeBlockTheme: 'github.css',
-            printBackground: true,
-            // puppeteerWaitForTimeout: 400000,
-            enableScriptExecution: true, // <= For running code chunks.
-            chromePath: '/usr/bin/google-chrome',  // <= Your chrome browser path.
-        },
-    });
+  const notebook = await Notebook.init({
+    notebookPath: mdpath,
+    // https://shd101wyy.github.io/crossnote/interfaces/NotebookConfig.html
+    config: {
+      previewTheme: 'github-light.css', // https://shd101wyy.github.io/crossnote/types/PreviewTheme.html
+      mathRenderingOption: 'KaTeX', //  "None" | "KaTeX" | "MathJax"
+      codeBlockTheme: 'github.css', // https://shd101wyy.github.io/crossnote/types/CodeBlockTheme.html
+      printBackground: true,
+      //puppeteerWaitForTimeout: 800000,
+      enableScriptExecution: true, // <= For running code chunks.
+      enableCriticMarkupSyntax: true, // Whether to enable critic markup syntax.
+      enableExtendedTableSyntax: true, // Whether to enable extended table syntax.
+      enableTypographer: true, // Whether to enable typographer.
 
-    // Get the markdown engine for a specific note file in your notebook.
-    const engine = notebook.getNoteMarkdownEngine(mdname);
+      chromePath: '/usr/bin/google-chrome', // <= For puppeteer export and open in browser locally.
+      // Recommended to use the absolute path of Chrome executable.
+  },
+});
 
-    if (mdchoice & 1) {
-        // html export
-        await engine.htmlExport({ offline: false, runAllCodeChunks: true });
-    }
+  // Get the markdown engine for a specific note file in your notebook.
+  const engine = notebook.getNoteMarkdownEngine(mdname);
 
-    if (mdchoice & 2) {
-        // chrome (puppeteer) export
-        await engine.chromeExport({ fileType: 'pdf', runAllCodeChunks: true }); // fileType = 'pdf'|'png'|'jpeg'
-    }
+  if (mdchoice & 1) {
+    // html export
+    await engine.htmlExport({ offline: false, runAllCodeChunks: true });
+  }
 
-    if (mdchoice & 4) {
-        // ebook export
-        await engine.eBookExport({ fileType: 'epub' }); // fileType = 'epub'|'pdf'|'mobi'|'html'
-    }
+  if (mdchoice & 2) {
+    // chrome (puppeteer) export
+    await engine.chromeExport({ fileType: 'pdf', runAllCodeChunks: true }); // fileType = 'pdf'|'png'|'jpeg'
+  }
 
+  if (mdchoice & 4) {
+    // ebook export
+    await engine.eBookExport({ fileType: 'epub' }); // fileType = 'epub'|'pdf'|'mobi'|'html'
+  }
+
+  if (mdchoice & 8) {
     // prince export
-    // await engine.princeExport({ runAllCodeChunks: true });
+    await engine.princeExport({ runAllCodeChunks: true });
+  }
 
+  if (mdchoice & 16) {
     // pandoc export
-    // await engine.pandocExport({ runAllCodeChunks: true });
+    await engine.pandocExport({ runAllCodeChunks: true });
+  }
 
+  if (mdchoice & 32) {
     // markdown(gfm) export
-    // await engine.markdownExport({ runAllCodeChunks: true });
+    await engine.markdownExport({ runAllCodeChunks: true });
+  }
 
+  if (mdchoice & 64) {
     // open in browser
-    // await engine.openInBrowser({ runAllCodeChunks: true });
+    await engine.openInBrowser({ runAllCodeChunks: true });
+  }
 
-    return process.exit();
+  return process.exit();
 }
 
 main();
@@ -2075,13 +2114,13 @@ else
 fi
 
 # move to html/pdf/epub folder
-if [[ $move != "0" ]]; then
+if [[ $move != "0" ]] && [ -e md_auto_gen.sh ]; then
     savepath=../books
     if [[ $(( $output & 1 )) != "0" ]]; then
         mkdir -p $savepath/html
         mv md/*.html $savepath/html -f
     fi
-    if [[ $(( $output & 2 )) != "0" ]]; then
+    if [[ $(( $output & 58 )) != "0" ]]; then
         mkdir -p $savepath/pdf
         mv md/*.pdf $savepath/pdf
     fi
