@@ -676,12 +676,11 @@ else
 
 # mdbook-katex和mdbook-admonish可能不兼容mdbook-v0.5.x，
 # 需要指定版本，下面是Debian13下的配置
-
 cargo install mdbook@0.4.52         # markdown编译器
-cargo install mdbook-katex          # 支持公式
-cargo install mdbook-mermaid@0.16.0 # 支持图表
+cargo install mdbook-katex@0.9.4    # 支持公式
+cargo install mdbook-mermaid@0.16.2 # 支持图表
 cargo install mdbook-pdf            # 支持pdf
-cargo install mdbook-toc@0.14.2     # 支持 `[TOC]` 生成目录；也可用 mdbook-pagetoc 生成右上侧目录
+cargo install mdbook-toc@0.14.2     # 支持 [TOC] 生成目录
 cargo install mdbook-admonish       # 支持提示/警告框等
 fi
 

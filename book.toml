@@ -8,6 +8,8 @@ language = "zh-CN"
 
 [preprocessor.katex]
 after = ["links"]
+block-delimiter = { left = "$$", right = "$$" }
+inline-delimiter = { left = "$", right = "$" }
 
 [preprocessor.mermaid]
 
