@@ -1,8 +1,11 @@
 #!/bin/bash
 
-ibus=n      # 是否安装ibus输入法
-# 先下载sogou输入法 https://shurufa.sogou.com/linux 到当前目录
-sogou=y     # 是否安装搜狗输入法（只在debian上生效）
+pinyin=rime # 安装拼音输入法的类型，rime和sogou只在Debian下生效
+            # ibus : 安装ibus输入法
+            # sogou: 安装搜狗输入法(fcitx)，先下载sogou输入法 https://shurufa.sogou.com/linux 到当前目录
+            # rime : 是否安装fcitx5-rime输入法，设置使用 fcitx5-config-qt 命令
+            # rime输入法需添加中州韵，“附加组件 --> 经典用户界面 --> 配置图标” 可改候选框大小
+            # Ctrl+空格 切换输入法；Ctrl+Shift+4/F` 简繁切换；F4 或 Ctrl+` 也可以简繁切换
 tools=y     # 是否安装其它有用的工具（只在debian上生效）
 
 # 在 Ubuntu 2x.04 / Debian 13 / Fedora 42 / AlmaLinux 10 / RockyLinux 10 / Manjaro 25 上测试过
@@ -563,7 +566,7 @@ echo -e "\033[32m########## 安装中文输入法 ##########\033[0m"
 #    - 解压到 `/home/$USER/.local/share/gnome-shell/extensions/ibus-font-setting@ibus.github.com` 后重启
 #      - `ibus-font-setting@ibus.github.com` 取自metadata.json的uuid
 
-if [ "$pkgtool" != "pacman" ] && [ "$ibus" = "y" ]; then
+if [ "$pkgtool" != "pacman" ] && [ "$pinyin" = "ibus" ]; then
 
 if [ "$pkgtool" = "apt" ]; then
 sudo apt install ibus ibus-libpinyin
@@ -586,7 +589,39 @@ fi
 # 3. 点击右上部的 `UPDATE SYSTEM` 更新，完成后重启即可
 # 4. 设置字体大小：左左下角点击菜单找到 `系统设置` 程序打开，左侧找到 `输入法` 进入，下方找到 `配置附加组件` 进入，点击 `经典用户界面` 右侧的配置图标去设置
 
-if [ "$osid" = "debian" ] && [ "$sogou" = "y" ] && [ ! -e /opt/sogoupinyin ]; then
+if [ "$osid" = "debian" ] && [ "$pinyin" = "rime" ]; then
+echo -e "\033[32m########## 安装Rime输入法 ##########\033[0m"
+
+echo "1. 清理其他输入法"
+sudo apt autoremove --purge sogoupinyin
+sudo apt autoremove --purge fcitx5* fcitx5-pinyin fcitx5-table
+sudo apt autoremove --purge fcitx fcitx-bin fcitx-data ibus
+
+echo "2. 安装fcitx5和rime"
+sudo apt install fcitx5 fcitx5-chinese-addons fcitx5-rime fcitx5-module-cloudpinyin fcitx5-config-qt
+
+echo "3. 配置rime输入法"
+mkdir -p ~/.local/share/fcitx5/rime
+cat > ~/.local/share/fcitx5/rime/default.custom.yaml << 'EOF'
+patch:
+  "menu/page_size": 9           # 将候选字数量改为 9 个
+  schema_list:                  # 把简体拼音放在第一个，默认就用它
+    - schema: luna_pinyin_simp  # 朙月拼音·简化字（简体）
+    - schema: luna_pinyin       # 朙月拼音（繁体，保留备用）
+EOF
+
+echo "4. 安装中文词库"
+mkdir -p ~/.local/share/fcitx5/pinyin/dictionaries
+wget https://github.com/felixonmars/fcitx5-pinyin-zhwiki/releases/download/0.3.1/zhwiki-20261018.dict
+mv -f zhwiki-20261018.dict ~/.local/share/fcitx5/pinyin/dictionaries/zhwiki.dict
+fcitx5-remote -r                # “重新部署”（Reload），可能需要重启生效
+
+# 如果需要安装任务栏输入法面板，安装扩展管理器，然后运行扩展管理器搜索 Input Method Panel 安装
+sudo apt install gnome-shell-extension-manager
+
+fi
+
+if [ "$osid" = "debian" ] && [ "$pinyin" = "sogou" ] && [ ! -e /opt/sogoupinyin ]; then
 sogoudeb=$(ls sogoupinyin_*.deb 2>/dev/null | head -1)
 if [ -z "$sogoudeb" ] || [ ! -f "$sogoudeb" ]; then
 echo "请先下载sogou输入法 https://shurufa.sogou.com/linux 到当前目录"

@@ -4324,7 +4324,7 @@ do
     case $args in
         i)
             input=$OPTARG
-            if [ ! -f $input ]; then
+            if [ ! -e $input ]; then
                 echo "$input is not existed!"
                 exit 1
             fi
@@ -4440,7 +4440,10 @@ do_export()
 }
 
 if [[ -z $input ]]; then
-    for file in `ls md/*.md`
+    input=md
+fi
+if [ -d $input ]; then
+    for file in `ls $input/*.md`
     do
         do_export `realpath $file`
     done
