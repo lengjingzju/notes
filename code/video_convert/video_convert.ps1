@@ -57,6 +57,17 @@
 [string]$CRF_VALUE = "23"       # - 软件编码（libx264/libx265）：0-51，值越小质量越高，23为默认
                                 # - 硬件编码（NVENC）：-cq 参数范围可能不同，但此处通用值23通常有效
 
+# 码率基准（按分辨率线性推算【视频轨】目标码率，单位 kbps）
+# 推算结果直接用于 -b:v / -maxrate，不含音频；音频由 AUDIO_BITRATE 独立给定。
+[int]$bitrate_base = 1300            # 720p (1280×720) 对应的 H.264 视频基准码率
+[int]$bitrate_base_pixels = 921600   # 基准像素数（1280×720）
+[int]$bitrate_small_pixels = 1000000 # 低于该像素数视为小分辨率
+[int]$bitrate_small_scale = 1000     # 小分辨率缩放（千分比，1000=不缩放）
+[int]$bitrate_high_scale = 923       # 高分辨率缩放（千分比，923≈12/13，即 1200kbps@720p）
+[int]$bitrate_hevc_scale = 800       # HEVC 相对 H.264 的码率（千分比，800=80%）
+[int]$bitrate_round = 100            # 结果取整步长（kbps）
+[int]$bitrate_skip_ratio = 120       # 主视频流码率超过目标视频码率的该百分比才重新编码（120=1.2 倍）
+
 # 音频编码器及码率（统一使用AAC 64kbps，兼容性好）
 [string]$AUDIO_CODEC = "aac"
 [string]$AUDIO_BITRATE = "64k"
@@ -77,7 +88,7 @@
 # 裁剪预览图（把探测结果画到一帧实拍画面上，肉眼确认裁得对不对）
 [int]$crop_preview = 1          # 裁剪预览图：0 = 不生成；1 = 自动裁剪生效时生成一张 PNG
                                 # 绿框内=保留画面，压暗区=将被裁掉，底部信息栏给出各边裁掉量
-[int]$preview_at = 3            # 取第几秒的帧做预览（超出时长会自动回退到中点）
+[int]$preview_at = 2            # 取第几秒的帧做预览（超出时长会自动回退到中点）
 [int]$preview_max = 1280        # 预览图最长边（像素），4K 源也不会出超大图
 [string]$preview_font = "C\:\\Windows\\Fonts\\simhei.ttf"   # 预览图用字体（需支持中文）
 
@@ -96,6 +107,22 @@ $script:TempDir = [System.IO.Path]::GetTempPath()
 
 # 配置文件行解析正则（等价原脚本 ^([^[\(<]+)(\[.*\])?[[:space:]]*(\(.*\))?[[:space:]]*(<.*>)?$）
 $script:LinePattern = '^([^\[\(<]+)(\[.*\])?\s*(\(.*\))?\s*(<.*>)?$'
+
+# ffprobe 只输出用到的字段，不输出 filename / tags / chapters / disposition。
+# 输出恒定几百字节且为 ASCII，中文路径不会进入 JSON，也不会触发解析长度上限。
+# stream=bit_rate 仅供【音频流】取码率；视频流的 bit_rate 不参与任何计算
+# （fMP4 / DASH 分片里它是封装器声明的档位带宽，可能比实际字节高数倍）。
+$script:FfprobeEntries = 'stream=codec_type,codec_name,width,height,r_frame_rate,duration,bit_rate:format=duration,bit_rate,size,format_name'
+
+# StartInfo 是否支持 .ArgumentList（.NET Core / PS7 支持；.NET Framework 不支持）
+try {
+    $script:PsiHasArgList = $null -ne ([System.Diagnostics.ProcessStartInfo]::new()).PSObject.Properties['ArgumentList']
+} catch {
+    $script:PsiHasArgList = $false
+}
+
+# ffprobe 可执行文件（主流程依赖检查后填入绝对路径）
+$script:FfprobePath = 'ffprobe'
 
 #==============================================================================
 # 根据配置选择编码器及相关显示名称
@@ -190,6 +217,46 @@ function Invoke-Ffmpeg {
 }
 
 #==============================================================================
+# 调用 ffprobe，返回 @{ Out; Err; Code }
+#   以 .NET Process 直接启动：stdout / stderr 按 UTF-8 解码，命令行走 CreateProcessW
+#   （Unicode），中文 / 全角字符 / 空格路径都能原样送达；退出码与 stderr 仅作诊断，
+#   是否成功由调用方以「能否解析出视频流」判定。
+#==============================================================================
+function Invoke-Ffprobe {
+    param([string[]]$Arguments)
+
+    $psi = New-Object -TypeName System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $script:FfprobePath
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    $psi.StandardOutputEncoding = $script:Utf8NoBom
+    $psi.StandardErrorEncoding = $script:Utf8NoBom
+
+    if ($script:PsiHasArgList) {
+        foreach ($a in $Arguments) { [void]$psi.ArgumentList.Add($a) }
+    } else {
+        $quoted = $Arguments | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }
+        $psi.Arguments = $quoted -join ' '
+    }
+
+    $p = New-Object -TypeName System.Diagnostics.Process
+    $p.StartInfo = $psi
+    try {
+        [void]$p.Start()
+        $outTask = $p.StandardOutput.ReadToEndAsync()
+        $errTask = $p.StandardError.ReadToEndAsync()
+        $p.WaitForExit()
+        return @{ Out = $outTask.Result; Err = $errTask.Result; Code = $p.ExitCode }
+    } catch {
+        return @{ Out = ''; Err = $_.Exception.Message; Code = -1 }
+    } finally {
+        if ($null -ne $p) { $p.Dispose() }
+    }
+}
+
+#==============================================================================
 # 帮助信息函数（显示当前配置及使用方法）
 #==============================================================================
 function Show-Help {
@@ -205,6 +272,7 @@ function Show-Help {
     if (-not [string]::IsNullOrEmpty($fps_limit)) {
         Write-Host "帧率限制: ${fps_limit}fps"
     }
+    Write-Host "码率基准(视频轨): ${bitrate_base}kbps@${bitrate_base_pixels}px, HEVC=${bitrate_hevc_scale}/1000, 跳过阈值=${bitrate_skip_ratio}%"
 
     $self = if ($PSCommandPath) { $PSCommandPath } else { 'video_convert.ps1' }
 
@@ -229,6 +297,7 @@ function Show-Help {
     Write-Host "  自动探测仅在未手动指定 (x,y,w,h) 时生效；crop_black 调黑边判定阈值，crop_threshold 调最小裁剪量"
     Write-Host "  crop_preview=1 时，自动裁剪生效会在输出目录生成 <原名>_裁剪预览.png（绿框=保留，压暗=裁掉）"
     Write-Host "  CUDA模式下2-pass会被强制降为CQP恒定质量模式"
+    Write-Host "  多视频流文件按主视频流(v:0)码率判定；跳过编码时保留全部视频流，重编码时仅写入主视频流"
     Write-Host "  依赖：ffmpeg / ffprobe 需加入 PATH（无需 jq、bc 等 Linux 工具）"
     exit 1
 }
@@ -240,61 +309,134 @@ function Show-Help {
 #==============================================================================
 function Get-ContainerFormat {
     param([string]$InputFile)
-    $ErrorActionPreference = 'Continue'
-    $fmt = (& ffprobe -v quiet -show_entries format=format_name -of default=noprint_wrappers=1:nokey=1 $InputFile 2>$null | Select-Object -First 1)
-    if ($null -eq $fmt) { return '' }
-    return ([string]$fmt).ToLowerInvariant()
+    $probe = Invoke-Ffprobe -Arguments @('-v', 'error', '-show_entries', 'format=format_name',
+                                        '-of', 'default=noprint_wrappers=1:nokey=1', $InputFile)
+    $fmt = ([string]$probe.Out).Trim()
+    if ([string]::IsNullOrEmpty($fmt)) { return '' }
+    return $fmt.Split([char]10)[0].Trim().ToLowerInvariant()
 }
 
 #==============================================================================
 # 工具函数：获取视频基本信息
 # 参数：$1 - 输入文件路径
-# 输出：宽度 高度 时长(秒) 码率(kbps) 视频编码 音频编码
-# 使用 ConvertFrom-Json 替代原版 jq
+# 输出：宽度 高度 时长(秒) 全部视频流合计码率(kbps) 视频编码 音频编码 总码率 音频码率 视频流数量
+# 用 ConvertFrom-Json 解析精简 JSON
 #==============================================================================
 function Get-VideoInfo {
     param([string]$InputFile)
-    $ErrorActionPreference = 'Continue'
 
-    # 逐行接收并按换行拼接，避免 Out-String 按控制台宽度折行破坏长 JSON 行
-    $probeOut = & ffprobe -v quiet -print_format json -show_format -show_streams $InputFile 2>$null
-    $raw = ($probeOut -join [Environment]::NewLine)
-    if ([string]::IsNullOrWhiteSpace($raw)) { throw "ffprobe 未返回数据" }
-    $info = $raw | ConvertFrom-Json
+    $probe = Invoke-Ffprobe -Arguments @('-v', 'error', '-show_entries', $script:FfprobeEntries,
+                                        '-of', 'json', $InputFile)
+    $errText = ([string]$probe.Err) -replace "[\r\n\t]", ' '
+    if ($errText.Length -gt 240) { $errText = $errText.Substring(0, 240) }
+    $diag = '(退出码 ' + $probe.Code
+    if (-not [string]::IsNullOrWhiteSpace($errText)) { $diag += ': ' + $errText }
+    $diag += ')'
 
-    # 找到第一个视频流
-    $vs = $info.streams | Where-Object { $_.codec_type -eq 'video' } | Select-Object -First 1
-    if ($null -eq $vs) { throw "未找到视频流" }
-
-    # 提取宽度、高度
-    $width  = [int]$vs.width
-    $height = [int]$vs.height
-    # 提取总时长
-    $duration = $info.format.duration
-
-    # 提取整体码率（如不存在则设为0），转换为 kbps（截断取整）
-    $br = $info.format.bit_rate
-    if ($null -eq $br -or [string]::IsNullOrEmpty([string]$br)) {
-        $bitrate = 0
-    } else {
-        $bitrate = [int][math]::Truncate([double]$br / 1000)
+    if ([string]::IsNullOrWhiteSpace([string]$probe.Out)) { throw "ffprobe 未返回数据 $diag" }
+    try {
+        $info = ([string]$probe.Out) | ConvertFrom-Json
+    } catch {
+        throw "JSON 解析失败 $diag"
     }
 
-    # 视频编码格式名称
+    # 收集流：顶层 streams + programs[].streams（TS / M2TS 会把视频流放在节目里）
+    $streams = New-Object -TypeName 'System.Collections.Generic.List[object]'
+    foreach ($st in @($info.streams)) { if ($null -ne $st) { [void]$streams.Add($st) } }
+    foreach ($pg in @($info.programs)) {
+        foreach ($st in @($pg.streams)) { if ($null -ne $st) { [void]$streams.Add($st) } }
+    }
+    # 取第一个视频流作为主视频流（首流可能是数据 / 附件流）
+    # TS/M2TS 同一条流会同时出现在 streams 与 programs[].streams，
+    # 顶层有视频流时只按顶层计数，避免重复报告视频流数量
+    $vs = $null
+    $videoCount = 0
+    foreach ($st in @($info.streams)) {
+        if ($null -ne $st -and $st.codec_type -eq 'video') {
+            $videoCount++
+            if ($null -eq $vs) { $vs = $st }
+        }
+    }
+    if ($videoCount -eq 0) {
+        foreach ($pg in @($info.programs)) {
+            foreach ($st in @($pg.streams)) {
+                if ($null -ne $st -and $st.codec_type -eq 'video') {
+                    $videoCount++
+                    if ($null -eq $vs) { $vs = $st }
+                }
+            }
+        }
+    }
+    if ($null -eq $vs) { throw "未找到视频流 $diag" }
+
+    $fmt = $info.format
+    if ($null -eq $fmt) { $fmt = @{} }
+
+    $width = 0; $height = 0
+    try { $width = [int][double]$vs.width } catch { }
+    try { $height = [int][double]$vs.height } catch { }
+
+    # 时长统一以容器为准，容器缺失才用视频流
+    $duration = [string]$fmt.duration
+    if ([string]::IsNullOrEmpty($duration) -or $duration -eq 'N/A') { $duration = [string]$vs.duration }
+    if ([string]::IsNullOrEmpty($duration) -or $duration -eq 'N/A') { $duration = '0' }
+
+    # 总码率 kbps：优先 文件大小×8÷容器时长（与 Windows 属性一致），后备 format.bit_rate
+    $size = 0.0; $dur = 0.0; $nominal = 0.0
+    try { $size = [double]::Parse([string]$fmt.size, [System.Globalization.CultureInfo]::InvariantCulture) } catch { }
+    try { $dur = [double]::Parse($duration, [System.Globalization.CultureInfo]::InvariantCulture) } catch { }
+    $nraw = [string]$fmt.bit_rate
+    if ($nraw -match '^\d+(\.\d+)?$') {
+        $nominal = [double]::Parse($nraw, [System.Globalization.CultureInfo]::InvariantCulture)
+    }
+    $totalBps = 0.0
+    if ($size -gt 0 -and $dur -gt 0) { $totalBps = $size * 8.0 / $dur }
+    elseif ($nominal -gt 0) { $totalBps = $nominal }
+    $totalKbps = [int][math]::Truncate($totalBps / 1000)
+
+    # 音频码率 kbps：优先音频流 bit_rate，有音轨但缺失时用 AUDIO_BITRATE 配置值
+    $audioBps = 0.0; $hasAudio = $false
+    foreach ($st in $streams) {
+        if ($st.codec_type -eq 'audio') {
+            $hasAudio = $true
+            $abr = [string]$st.bit_rate
+            if ($abr -match '^\d+(\.\d+)?$') {
+                $audioBps = [double]::Parse($abr, [System.Globalization.CultureInfo]::InvariantCulture)
+            }
+            break
+        }
+    }
+    $audioKbps = 0
+    if ($audioBps -gt 0) {
+        $audioKbps = [int][math]::Truncate($audioBps / 1000)
+    } elseif ($hasAudio) {
+        $cfg = [string]$AUDIO_BITRATE -replace '[^0-9]', ''
+        if ($cfg -ne '') { $audioKbps = [int]$cfg }
+    }
+
+    # 原始视频码率 = 总码率 - 音频码率（下限 0）；视频流 bit_rate 全程不取用
+    $videoKbps = $totalKbps - $audioKbps
+    if ($videoKbps -lt 0) { $videoKbps = 0 }
+
     $codec = [string]$vs.codec_name
+    if ([string]::IsNullOrWhiteSpace($codec)) { $codec = 'unknown' }
 
     # 音频编码格式（第一个音频流）
-    $as = $info.streams | Where-Object { $_.codec_type -eq 'audio' } | Select-Object -First 1
     $audioCodec = ''
-    if ($null -ne $as) { $audioCodec = [string]$as.codec_name }
+    foreach ($st in $streams) {
+        if ($st.codec_type -eq 'audio') { $audioCodec = [string]$st.codec_name; break }
+    }
 
     return [pscustomobject]@{
-        Width      = $width
-        Height     = $height
-        Duration   = $duration
-        Bitrate    = $bitrate
-        Codec      = $codec
-        AudioCodec = $audioCodec
+        Width        = $width
+        Height       = $height
+        Duration     = $duration
+        Bitrate      = $videoKbps
+        TotalBitrate = $totalKbps
+        AudioBitrate = $audioKbps
+        VideoCount   = $videoCount
+        Codec        = $codec
+        AudioCodec   = $audioCodec
     }
 }
 
@@ -305,11 +447,11 @@ function Get-VideoInfo {
 #==============================================================================
 function Get-VideoFps {
     param([string]$InputFile)
-    $ErrorActionPreference = 'Continue'
-
-    $fpsInfo = (& ffprobe -v error -select_streams v:0 -show_entries stream=r_frame_rate -of default=noprint_wrappers=1:nokey=1 $InputFile 2>$null | Select-Object -First 1)
-    if ($null -eq $fpsInfo) { $fpsInfo = '' }
-    $fpsInfo = ([string]$fpsInfo).Trim()
+    $probe = Invoke-Ffprobe -Arguments @('-v', 'error', '-select_streams', 'v:0',
+                                        '-show_entries', 'stream=r_frame_rate',
+                                        '-of', 'default=noprint_wrappers=1:nokey=1', $InputFile)
+    $outLines = ([string]$probe.Out) -split "`n"
+    $fpsInfo = $outLines[0].Trim()
 
     if ([string]::IsNullOrEmpty($fpsInfo) -or $fpsInfo -eq 'N/A') {
         return 25   # 默认值
@@ -335,6 +477,29 @@ function Get-VideoFps {
 }
 
 #==============================================================================
+# 工具函数：主视频流（v:0）真实平均码率
+# 参数：$InputFile - 输入文件路径，$Duration - 容器时长(秒)
+# 返回：主视频流平均码率 kbps；取不到记 0
+# 用 v:0 的 packet=size 求和 ÷ 时长，得到真实视频字节，不读 stream.bit_rate
+# （fMP4 / DASH 分片里 stream.bit_rate 是档位带宽声明，可能比实际字节高数倍）。
+# 输出为紧凑 CSV 数字行，不进 JSON、不解码，中文路径不参与解析。
+#==============================================================================
+function Get-MainVideoBitrate {
+    param([string]$InputFile, [double]$Duration)
+
+    if ($Duration -le 0) { return 0 }
+    $probe = Invoke-Ffprobe -Arguments @('-v', 'error', '-select_streams', 'v:0',
+                                        '-show_entries', 'packet=size', '-of', 'csv=p=0', $InputFile)
+    $bytes = 0.0
+    foreach ($line in (([string]$probe.Out) -split "`n")) {
+        $t = $line.Trim()
+        if ($t -match '^\d+$') { $bytes += [double]$t }
+    }
+    if ($bytes -le 0) { return 0 }
+    return [int][math]::Truncate($bytes * 8.0 / $Duration / 1000)
+}
+
+#==============================================================================
 # 码率计算函数（基于分辨率）
 # 参数：$1 - 宽度，$2 - 高度
 # 返回：推荐的视频码率（kbps），已四舍五入到100的倍数
@@ -346,21 +511,36 @@ function Calculate-Bitrate {
 
     [long]$pixels = [long]$Width * [long]$Height
 
-    # 计算等效H.264码率（像素数÷9216 ≈ 720p像素数，再乘基准13或12）
-    if ($pixels -le 1000000) {       # 小于100万像素（约960×540）
-        $h264 = [long][math]::Floor($pixels * 13 / 9216)
-    } else {                         # 大于等于100万像素
-        $h264 = [long][math]::Floor($pixels * 12 / 9216)
-    }
+    # 配置防御：防止除零
+    [long]$base = $bitrate_base; [long]$bp = $bitrate_base_pixels
+    [long]$sp = $bitrate_small_pixels; [long]$ss = $bitrate_small_scale
+    [long]$hs = $bitrate_high_scale; [long]$hevc = $bitrate_hevc_scale
+    [long]$unit = $bitrate_round
+    if ($bp -le 0) { $bp = 921600 }
+    if ($unit -le 0) { $unit = 100 }
+    if ($base -le 0) { $base = 1300 }
+    if ($sp -le 0) { $sp = 1000000 }
+    if ($ss -le 0) { $ss = 1000 }
+    if ($hs -le 0) { $hs = 923 }
+    if ($hevc -le 0) { $hevc = 800 }
 
-    $rate = $h264
+    # 等效 H.264 码率 = 像素数 × 基准码率 ÷ 基准像素数 × 分辨率缩放
+    [long]$scale = $hs
+    if ($pixels -le $sp) { $scale = $ss }
+    [long]$v1 = [long][math]::Floor([double]$pixels * $base / $bp)
+    [long]$h264 = [long][math]::Floor([double]$v1 * $scale / 1000)
+
+    # HEVC 效率提升
     if ($enc_hevc -eq 1) {
-        # HEVC效率提升约20%，码率降为80%
-        $rate = [long][math]::Floor($h264 * 8 / 10)
+        $h264 = [long][math]::Floor([double]$h264 * $hevc / 1000)
     }
 
-    # 四舍五入到最近的100的倍数：((value + 50) / 100) * 100（整数除法）
-    return [int]([math]::Floor(($rate + 50) / 100) * 100)
+    # 四舍五入到 bitrate_round 的倍数；极小分辨率结果不低于一个取整步长，
+    # 避免目标码率算成 0 后 -b:v 0k / -maxrate 0k 这类无效参数
+    [long]$half = [long][math]::Floor($unit / 2)
+    [long]$rate = [long][math]::Floor(($h264 + $half) / $unit) * $unit
+    if ($rate -lt $unit) { $rate = $unit }
+    return [int]$rate
 }
 
 #==============================================================================
@@ -398,7 +578,7 @@ function Get-GopParams {
 #==============================================================================
 # 日志记录函数：记录每条文件的处理状态到日志文件
 # 参数：$1 - 文件名（标识），$2 - 状态（SUCCESS/ERROR/SKIPPED），$3 - 附加信息，$4 - 日志文件路径
-# 说明：控制台仍保留彩色输出；日志文件写纯文本（原版会把 ANSI 转义符写进日志）
+# 说明：控制台保留彩色输出；日志文件写纯文本，不含 ANSI 转义符
 #==============================================================================
 function Log-Status {
     param([string]$Filename, [string]$Status, [string]$Message, [string]$LogFile)
@@ -667,10 +847,10 @@ function Copy-Or-Cut-Video {
         [void]$a.Add('-to'); [void]$a.Add($EndTime)
     }
 
-    # 流复制：仅复制第一个视频流和所有音频流（使用?避免无对应流时报错）
-    [void]$a.Add('-c:v'); [void]$a.Add('copy')
-    [void]$a.Add('-c:a'); [void]$a.Add('copy')
-    [void]$a.Add('-map'); [void]$a.Add('0:v:0?')
+    # 流复制：保留全部视频流与音频流（使用?避免无对应流时报错）
+    # 多视频流文件跳过编码时，绝不能只映射 0:v:0，否则第二条及之后的视频流会丢失
+    [void]$a.Add('-c'); [void]$a.Add('copy')
+    [void]$a.Add('-map'); [void]$a.Add('0:v?')
     [void]$a.Add('-map'); [void]$a.Add('0:a?')
     [void]$a.Add('-movflags'); [void]$a.Add('+faststart')
     [void]$a.Add('-y'); [void]$a.Add($OutputFile)
@@ -907,7 +1087,21 @@ function Encode-Video {
     }
 
     Write-Host "分辨率: $($info.Width)x$($info.Height), 时长: $($info.Duration)秒"
-    Write-Host "原始码率: $($info.Bitrate)kbps"
+    # 判定用主视频流（v:0）真实平均码率，与目标视频码率同口径；
+    # 取不到时回退「全部视频流合计」，方向保守（更容易触发重编码）
+    $mainBitrate = Get-MainVideoBitrate -InputFile $InputFile -Duration ([double]$info.Duration)
+    $bitrateSource = 'packet'
+    if ($mainBitrate -le 0) {
+        $mainBitrate = $info.Bitrate
+        $bitrateSource = '合计回退'
+    }
+    $videoCount = [int]$info.VideoCount
+    if ($videoCount -lt 1) { $videoCount = 1 }
+    Write-Host "原始视频码率(主): ${mainBitrate}kbps [$bitrateSource] (全部视频流合计 $($info.Bitrate)kbps / ${videoCount}条, 总 $($info.TotalBitrate)kbps, 音频 $($info.AudioBitrate)kbps)"
+    if ($videoCount -gt 1) {
+        Write-Host "检测到 ${videoCount} 条视频流：判定按主视频流(v:0)；重编码时输出仅写入主视频流" -ForegroundColor Yellow
+    }
+
     Write-Host "视频编码: $($info.Codec), 音频编码: $($info.AudioCodec)"
 
     # 获取帧率并判断是否需要降低
@@ -1097,14 +1291,15 @@ function Encode-Video {
     #---------------------------------------------------------------------
     # 6. 计算目标码率（基于最终缩放后的分辨率）
     #---------------------------------------------------------------------
+    # 目标视频轨码率（由分辨率基准推算，不含音频）
     $targetBitrate = Calculate-Bitrate -Width $scaledWidth -Height $scaledHeight
-    Write-Host "目标码率: ${targetBitrate}kbps"
+    Write-Host "目标视频码率: ${targetBitrate}kbps"
 
     #---------------------------------------------------------------------
     # 7. 是否需要重新编码判断
     #    满足以下任一条件时必须编码：
     #    a) 需要缩放/裁剪/帧率降低
-    #    b) 原始码率 > 目标码率 × 1.2
+    #    b) 主视频流码率 > 目标视频码率 × bitrate_skip_ratio/100
     #    否则直接复制流
     #---------------------------------------------------------------------
     $needEncode = $true
@@ -1114,15 +1309,18 @@ function Encode-Video {
         if (-not [string]::IsNullOrEmpty($CropParams))      { Write-Host "需要裁剪，重新编码" -ForegroundColor Yellow }
         if ($needReduceFps)                                 { Write-Host "需要降低帧率，重新编码" -ForegroundColor Yellow }
     }
-    elseif ($info.Bitrate -gt 0) {
-        # 等价原版 bc 的 target_bitrate * 1.2；目标码率恒为100的倍数，用 6/5 整数运算避免浮点误差
-        $threshold = [int]([math]::Floor($targetBitrate * 6 / 5))
-        if ($info.Bitrate -gt $threshold) {
+    elseif ($mainBitrate -gt 0) {
+        # 同口径比较：主视频流码率 vs 目标视频码率
+        [int]$ratio = $bitrate_skip_ratio
+        if ($ratio -le 0) { $ratio = 120 }
+        $threshold = [int]([math]::Floor($targetBitrate * $ratio / 100))
+        $ratioText = ([double]$ratio / 100).ToString('0.##', [System.Globalization.CultureInfo]::InvariantCulture)
+        if ($mainBitrate -gt $threshold) {
             $needEncode = $true
-            Write-Host "重新编码: 原始码率($($info.Bitrate)kbps) > 目标码率(${targetBitrate}kbps) × 1.2" -ForegroundColor Yellow
+            Write-Host "重新编码: 主视频流码率(${mainBitrate}kbps) > 目标视频码率(${targetBitrate}kbps) × ${ratioText}" -ForegroundColor Yellow
         } else {
             $needEncode = $false
-            Write-Host "跳过编码: 原始码率($($info.Bitrate)kbps) ≤ 目标码率(${targetBitrate}kbps) × 1.2" -ForegroundColor Blue
+            Write-Host "跳过编码: 主视频流码率(${mainBitrate}kbps) ≤ 目标视频码率(${targetBitrate}kbps) × ${ratioText}" -ForegroundColor Blue
         }
     } else {
         Write-Host "无法获取原始码率，重新编码" -ForegroundColor Yellow
@@ -1211,6 +1409,7 @@ function main {
     $modeText = if ($enc_2pass -eq 1 -and $enc_cuda -eq 0) { '2-pass' } else { 'CRF/CQP' }
     Write-Host "编码模式: $modeText"
     Write-Host "音频编码: $AUDIO_CODEC $AUDIO_BITRATE"
+    Write-Host "码率基准(视频轨): ${bitrate_base}kbps@${bitrate_base_pixels}px, HEVC=${bitrate_hevc_scale}/1000"
     if (-not [string]::IsNullOrEmpty($height_refer)) {
         Write-Host "高度参考值: ${height_refer}px (限制: ${height_limit}px)"
     }
@@ -1248,18 +1447,21 @@ function main {
     if (-not [string]::IsNullOrEmpty($fps_limit)) {
         Append-Log $logFile "帧率限制: ${fps_limit}fps"
     }
+    Append-Log $logFile "码率基准(视频轨): ${bitrate_base}kbps@${bitrate_base_pixels}px, HEVC=${bitrate_hevc_scale}/1000, 跳过阈值=${bitrate_skip_ratio}%"
     Append-Log $logFile ''
 
     #---------------------------------------------------------------------
     # 检查必要的依赖工具（jq / bc 已由 PowerShell 原生替代，无需安装）
     #---------------------------------------------------------------------
     foreach ($tool in @('ffmpeg', 'ffprobe')) {
-        if ($null -eq (Get-Command $tool -ErrorAction SilentlyContinue)) {
+        $cmd = Get-Command $tool -ErrorAction SilentlyContinue
+        if ($null -eq $cmd) {
             Write-Host "错误: $tool 未安装或未加入 PATH" -ForegroundColor Red
             Log-Status 'SYSTEM' 'ERROR' "$tool 未安装或未加入 PATH" $logFile
             Write-Host "请安装 ffmpeg 的 Windows 构建（含 ffprobe），并把 bin 目录加入 PATH"
             exit 1
         }
+        if ($tool -eq 'ffprobe') { $script:FfprobePath = $cmd.Source }
     }
 
     #---------------------------------------------------------------------

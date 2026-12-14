@@ -44,6 +44,17 @@ gop_multiplier=2    # GOP设置为FPS的几倍，默认约2秒的帧数，范围
 CRF_VALUE="23"      # - 软件编码（libx264/libx265）：0-51，值越小质量越高，23为默认
                     # - 硬件编码（NVENC）：-cq 参数范围可能不同，但此处通用值23通常有效
 
+# 码率基准（按分辨率线性推算【视频轨】目标码率，单位 kbps）
+# 推算结果直接用于 -b:v / -maxrate，不含音频；音频由 AUDIO_BITRATE 独立给定。
+bitrate_base=1300            # 720p (1280×720) 对应的 H.264 视频基准码率
+bitrate_base_pixels=921600   # 基准像素数（1280×720）
+bitrate_small_pixels=1000000 # 低于该像素数视为小分辨率
+bitrate_small_scale=1000     # 小分辨率缩放（千分比，1000=不缩放）
+bitrate_high_scale=923       # 高分辨率缩放（千分比，923≈12/13，即 1200kbps@720p）
+bitrate_hevc_scale=800       # HEVC 相对 H.264 的码率（千分比，800=80%）
+bitrate_round=100            # 结果取整步长（kbps）
+bitrate_skip_ratio=120       # 主视频流码率超过目标视频码率的该百分比才重新编码（120=1.2 倍）
+
 # 音频编码器及码率（统一使用AAC 64kbps，兼容性好）
 AUDIO_CODEC="aac"
 AUDIO_BITRATE="64k"
@@ -67,6 +78,12 @@ crop_preview=1      # 0 = 不生成；1 = 自动裁剪生效时生成一张 PNG
 preview_at=3        # 取第几秒的帧做预览（超出时长会自动回退到中点）
 preview_max=1280    # 预览图最长边（像素），4K 源也不会出超大图
 preview_font="/usr/share/fonts/truetype/wqy/wqy-microhei.ttc"   # 预览图用字体（需支持中文）
+
+# ffprobe 只输出用到的字段，不输出 filename / tags / chapters / disposition。
+# 输出恒定几百字节且为 ASCII，中文路径不会进入 JSON，也不会触发解析长度上限。
+# stream=bit_rate 仅供【音频流】取码率；视频流的 bit_rate 不参与任何计算
+# （fMP4 / DASH 分片里它是封装器声明的档位带宽，可能比实际字节高数倍）。
+FFPROBE_ENTRIES="stream=codec_type,codec_name,width,height,r_frame_rate,duration,bit_rate:format=duration,bit_rate,size,format_name"
 
 # 设定严格错误处理：遇到未捕获的错误时立即退出
 # （但会在单文件处理循环内临时关闭，以允许继续处理后续文件）
@@ -121,6 +138,7 @@ show_help() {
     if [ -n "$fps_limit" ]; then
         echo "帧率限制: ${fps_limit}fps"
     fi
+    echo "码率基准(视频轨): ${bitrate_base}kbps@${bitrate_base_pixels}px, HEVC=${bitrate_hevc_scale}/1000, 跳过阈值=${bitrate_skip_ratio}%"
     echo ""
     echo "用法:"
     echo "  $0 <输入目录> <输出目录>     处理目录下所有视频文件"
@@ -142,7 +160,16 @@ show_help() {
     echo "  自动探测仅在未手动指定 (x,y,w,h) 时生效；crop_black 调黑边判定阈值，crop_threshold 调最小裁剪量"
     echo "  crop_preview=1 时，自动裁剪生效会在输出目录生成 <原名>_裁剪预览.png（绿框=保留，压暗=裁掉）"
     echo "  CUDA模式下2-pass会被强制降为CQP恒定质量模式"
+    echo "  多视频流文件按主视频流(v:0)码率判定；跳过编码时保留全部视频流，重编码时仅写入主视频流"
     exit 1
+}
+
+#==============================================================================
+# 统一的 ffprobe 入口：精简字段、UTF-8 JSON、退出码与 stderr 仅作诊断，
+# 是否成功由调用方以「能否解析出视频流」判定（|| true 避免 set -e 中断扫描）。
+#==============================================================================
+probe_json() {
+    ffprobe -v error -show_entries "$FFPROBE_ENTRIES" -of json "$1" 2>/dev/null || true
 }
 
 #==============================================================================
@@ -152,48 +179,97 @@ show_help() {
 #==============================================================================
 get_container_format() {
     local input_file="$1"
-    local format=$(ffprobe -v quiet -show_entries format=format_name -of default=noprint_wrappers=1:nokey=1 "$input_file" 2>/dev/null)
-    echo "$format" | tr '[:upper:]' '[:lower:]'
+    local format
+    format=$(probe_json "$input_file" | jq -r '.format.format_name // ""' 2>/dev/null | head -1) || format=''
+    printf '%s' "$format" | tr '[:upper:]' '[:lower:]'
 }
 
 #==============================================================================
 # 工具函数：获取视频基本信息
 # 参数：$1 - 输入文件路径
-# 输出：宽度 高度 时长(秒) 码率(kbps) 视频编码 音频编码
+# 输出（空格分隔 9 字段）：
+#       宽度 高度 时长(秒) 全部视频流合计码率(kbps) 视频编码 音频编码
+#       总码率(kbps) 音频码率(kbps) 视频流数量
+#       无音轨时「音频编码」用 '-' 占位，避免 IFS 合并空白导致后续字段错位。
+# 口径：顶层 streams 与 programs[].streams 一起取第一个视频 / 音频流；
+#       总码率 = 文件大小×8÷容器时长（优先，与 Windows 属性一致），
+#               缺失时回退 format.bit_rate 标称值；
+#       音频码率 = 音频流 bit_rate，缺失但有音轨时用 AUDIO_BITRATE 配置值；
+#       原始视频码率 = 总码率 - 音频码率（下限 0）。
+#       视频流的 bit_rate 全程不取用。
 #==============================================================================
 get_video_info() {
     local input_file="$1"
-    # 逐行接收并按换行拼接，避免 Out-String 按控制台宽度折行破坏长 JSON 行
-    local info_json=$(ffprobe -v quiet -print_format json -show_format -show_streams "$input_file")
+    local info_json parsed
+    info_json=$(probe_json "$input_file")
+    if [ -z "$info_json" ]; then return 1; fi
 
-    # 找到第一个视频流
-    local video_stream=$(echo "$info_json" | jq -r '.streams[] | select(.codec_type=="video")')
+    # 逐字段逐行输出：空字段（如无音轨）保留为空行，不会被 IFS 吞掉
+    parsed=$(printf '%s' "$info_json" | jq -r '
+        [ (.streams // [])[], ((.programs // [])[] | (.streams // [])[]) ] as $all
+        | ($all | map(select(.codec_type == "video")) | .[0]) as $v
+        | ($all | map(select(.codec_type == "audio")) | .[0]) as $a
+        | if ($v == null) then empty else
+              ($v.width // 0), ($v.height // 0),
+              (.format.duration // $v.duration // 0),
+              (.format.size // 0),
+              (.format.bit_rate // 0),
+              ($v.codec_name // "unknown"),
+              (if ($a == null) then "" else ($a.codec_name // "") end),
+              (if ($a == null) then 0 else ($a.bit_rate // 0) end),
+              (if ($a == null) then 0 else 1 end),
+              ($v.r_frame_rate // "0/0"),
+              (.format.format_name // ""),
+              # TS/M2TS 同一条流会同时出现在 streams 与 programs[].streams，
+              # 顶层有视频流时只按顶层计数，避免重复报告视频流数量
+              (((.streams // []) | map(select(.codec_type == "video")) | length) as $nt
+               | if $nt > 0 then $nt else ($all | map(select(.codec_type == "video")) | length) end)
+          end
+    ' 2>/dev/null) || parsed=''
+    if [ -z "$parsed" ]; then return 1; fi
 
-    # 提取宽度、高度
-    local width=$(echo "$video_stream" | jq -r '.width')
-    local height=$(echo "$video_stream" | jq -r '.height')
-    # 提取总时长
-    local duration=$(echo "$info_json" | jq -r '.format.duration')
+    local -a F
+    mapfile -t F <<< "$parsed"
+    local width=${F[0]:-0} height=${F[1]:-0} duration=${F[2]:-0}
+    local size=${F[3]:-0} nominal=${F[4]:-0}
+    local codec_name=${F[5]:-unknown} audio_codec=${F[6]:-}
+    local audio_br=${F[7]:-0} has_audio=${F[8]:-0}
 
-    # 提取整体码率（如不存在则设为0）
-    local bitrate=$(echo "$info_json" | jq -r '.format.bit_rate')
-    if [ "$bitrate" = "null" ] || [ -z "$bitrate" ]; then
-        bitrate=0
-    else
-        bitrate=$((bitrate / 1000))  # 转换为kbps
-    fi
+    case "$width"     in ''|*[!0-9]*)   width=0 ;; esac
+    case "$height"    in ''|*[!0-9]*)   height=0 ;; esac
+    case "$duration"  in ''|*[!0-9.]*) duration=0 ;; esac
+    case "$size"      in ''|*[!0-9]*)   size=0 ;; esac
+    case "$nominal"   in ''|*[!0-9]*)   nominal=0 ;; esac
+    case "$audio_br"  in ''|*[!0-9]*)   audio_br=0 ;; esac
+    case "$has_audio" in ''|*[!0-9]*)   has_audio=0 ;; esac
+    [ -z "$codec_name" ] && codec_name="unknown"
 
-    # 视频编码格式名称
-    local codec_name=$(echo "$video_stream" | jq -r '.codec_name')
+    # 总码率 kbps：优先 大小×8÷时长，后备容器标称值
+    local total_kbps
+    total_kbps=$(awk -v s="$size" -v d="$duration" -v n="$nominal" 'BEGIN {
+        v = (s > 0 && d > 0) ? s * 8 / d : n
+        printf "%d", (v > 0) ? v / 1000 : 0
+    }')
 
-    # 音频编码格式（第一个音频流）
-    local audio_stream=$(echo "$info_json" | jq -r '.streams[] | select(.codec_type=="audio")')
-    local audio_codec=""
-    if [ -n "$audio_stream" ] && [ "$audio_stream" != "null" ]; then
-        audio_codec=$(echo "$audio_stream" | jq -r '.codec_name')
-    fi
+    # 音频码率 kbps：优先音频流真实码率，有音轨但缺失时用 AUDIO_BITRATE 配置值
+    local audio_kbps
+    audio_kbps=$(awk -v a="$audio_br" -v has="$has_audio" -v cfg="$AUDIO_BITRATE" 'BEGIN {
+        gsub(/[^0-9]/, "", cfg)
+        c = (cfg == "") ? 0 : cfg + 0
+        v = (a > 0) ? a / 1000 : ((has > 0) ? c : 0)
+        printf "%d", v
+    }')
 
-    echo "$width $height $duration $bitrate $codec_name $audio_codec"
+    # 原始视频码率 = 总码率 - 音频码率（下限 0）
+    local video_kbps=$((total_kbps - audio_kbps))
+    [ "$video_kbps" -lt 0 ] && video_kbps=0
+
+    local audio_field="$audio_codec"
+    [ -z "$audio_field" ] && audio_field='-'
+    local video_count=${F[11]:-1}
+    case "$video_count" in ''|*[!0-9]*) video_count=1 ;; esac
+    [ "$video_count" -lt 1 ] && video_count=1
+    echo "$width $height $duration $video_kbps $codec_name $audio_field $total_kbps $audio_kbps $video_count"
 }
 
 #==============================================================================
@@ -204,7 +280,10 @@ get_video_info() {
 get_video_fps() {
     local input_file="$1"
     local fps_info
-    fps_info=$(ffprobe -v error -select_streams v:0 -show_entries stream=r_frame_rate -of default=noprint_wrappers=1:nokey=1 "$input_file" 2>/dev/null | head -1)
+    fps_info=$(probe_json "$input_file" | jq -r '
+        [ (.streams // [])[], ((.programs // [])[] | (.streams // [])[]) ]
+        | map(select(.codec_type == "video")) | .[0].r_frame_rate // ""
+    ' 2>/dev/null | head -1) || fps_info=''
 
     if [ -z "$fps_info" ] || [ "$fps_info" = "N/A" ]; then
         echo "25"   # 默认值
@@ -216,14 +295,33 @@ get_video_fps() {
         local numerator=${BASH_REMATCH[1]}
         local denominator=${BASH_REMATCH[2]}
         if [ "$denominator" -ne 0 ]; then
-            local fps=$(echo "scale=2; $numerator / $denominator" | bc 2>/dev/null || echo "25")
-            printf "%.0f" "$fps"  # 四舍五入
+            awk -v n="$numerator" -v d="$denominator" 'BEGIN { printf "%.0f", int(n/d*100 + 0.5)/100 }'
             return
         fi
     fi
 
-    # 直接取整（舍去小数）
-    printf "%.0f" "$fps_info"
+    case "$fps_info" in ''|*[!0-9.]*) echo "25"; return ;; esac
+    awk -v v="$fps_info" 'BEGIN { printf "%.0f", int(v*100 + 0.5)/100 }'
+}
+
+#==============================================================================
+# 工具函数：主视频流（v:0）真实平均码率
+# 参数：$1 - 输入文件路径，$2 - 容器时长(秒)
+# 返回：主视频流平均码率 kbps；取不到记 0
+# 用 v:0 的 packet=size 求和 ÷ 时长，得到真实视频字节，不读 stream.bit_rate
+# （fMP4 / DASH 分片里 stream.bit_rate 是档位带宽声明，可能比实际字节高数倍）。
+# 输出为紧凑 CSV 数字行，不进 JSON、不解码，中文路径不参与解析。
+#==============================================================================
+get_main_video_bitrate() {
+    local input_file="$1" dur="$2" bytes
+    case "$dur" in ''|*[!0-9.]*) return 0 ;; esac
+    bytes=$(ffprobe -v error -select_streams v:0 \
+        -show_entries packet=size -of csv=p=0 "$input_file" 2>/dev/null \
+        | awk '{ s += $1 } END { printf "%d", s + 0 }')
+    case "$bytes" in ''|*[!0-9]*) bytes=0 ;; esac
+    awk -v b="$bytes" -v d="$dur" 'BEGIN {
+        printf "%d", (b > 0 && d > 0) ? b * 8 / d / 1000 : 0
+    }'
 }
 
 #==============================================================================
@@ -238,27 +336,37 @@ calculate_bitrate() {
     local height=$2
     local pixels=$((width * height))
 
-    # 内部函数：四舍五入到最近的100的倍数
-    round100() {
-        local value=$1
-        echo $(( ((value + 50) / 100) * 100 ))
-    }
+    # 配置防御：非法 / 空值回落到默认，避免除零
+    local base="${bitrate_base:-1300}" bp="${bitrate_base_pixels:-921600}"
+    local sp="${bitrate_small_pixels:-1000000}" ss="${bitrate_small_scale:-1000}"
+    local hs="${bitrate_high_scale:-923}" hevc="${bitrate_hevc_scale:-800}"
+    local unit="${bitrate_round:-100}"
+    case "$base" in ''|*[!0-9]*) base=1300 ;; esac
+    case "$bp"   in ''|*[!0-9]*) bp=921600 ;; esac
+    case "$sp"   in ''|*[!0-9]*) sp=1000000 ;; esac
+    case "$ss"   in ''|*[!0-9]*) ss=1000 ;; esac
+    case "$hs"   in ''|*[!0-9]*) hs=923 ;; esac
+    case "$hevc" in ''|*[!0-9]*) hevc=800 ;; esac
+    case "$unit" in ''|*[!0-9]*) unit=100 ;; esac
+    [ "$bp" -le 0 ] && bp=921600
+    [ "$unit" -le 0 ] && unit=100
+    [ "$base" -le 0 ] && base=1300
 
-    # 计算等效H.264码率（像素数÷9216 ≈ 720p像素数，再乘基准13或12）
-    local h264_bitrate
-    if [ $pixels -le 1000000 ]; then       # 小于100万像素（约960×540）
-        h264_bitrate=$(( pixels * 13 / 9216 ))
-    else                                   # 大于等于100万像素
-        h264_bitrate=$(( pixels * 12 / 9216 ))
-    fi
+    # 等效 H.264 码率 = 像素数 × 基准码率 ÷ 基准像素数 × 分辨率缩放
+    local scale="$hs"
+    if [ "$pixels" -le "$sp" ]; then scale="$ss"; fi
+    local h264_bitrate=$(( pixels * base / bp * scale / 1000 ))
 
+    # HEVC 效率提升
     if [ $enc_hevc -eq 1 ]; then
-        # HEVC效率提升约20%，码率降为80%
-        local hevc_rate=$(( h264_bitrate * 8 / 10 ))
-        echo $(round100 $hevc_rate)
-    else
-        echo $(round100 $h264_bitrate)
+        h264_bitrate=$(( h264_bitrate * hevc / 1000 ))
     fi
+
+    # 四舍五入到 bitrate_round 的倍数；极小分辨率结果不低于一个取整步长，
+    # 避免目标码率算成 0 后 -b:v 0k / -maxrate 0k 这类无效参数
+    local rate=$(( ((h264_bitrate + unit / 2) / unit) * unit ))
+    [ "$rate" -lt "$unit" ] && rate=$unit
+    echo "$rate"
 }
 
 #==============================================================================
@@ -407,13 +515,14 @@ make_crop_preview() {
     [ "$cx" -lt 0 ] && cx=0
     [ "$cy" -lt 0 ] && cy=0
 
-    # 源尺寸
-    local src_w src_h
-    src_w=$(ffprobe -v error -select_streams v:0 -show_entries stream=width -of csv=p=0 "$src" 2>/dev/null)
-    src_h=$(ffprobe -v error -select_streams v:0 -show_entries stream=height -of csv=p=0 "$src" 2>/dev/null)
-    if [ -z "$src_w" ] || [ -z "$src_h" ] || [ "${src_w:-0}" -le 0 ] || [ "${src_h:-0}" -le 0 ]; then
-        return 1
-    fi
+    # 源尺寸与时长（复用 get_video_info，避免重复调 ffprobe）
+    local vi src_w src_h dur
+    if ! vi=$(get_video_info "$src"); then return 1; fi
+    read -r src_w src_h dur _ <<< "$vi"
+    case "$src_w" in ''|*[!0-9]*) return 1 ;; esac
+    case "$src_h" in ''|*[!0-9]*) return 1 ;; esac
+    case "$dur"   in ''|*[!0-9.]*) dur=0 ;; esac
+    if [ "$src_w" -le 0 ] || [ "$src_h" -le 0 ]; then return 1; fi
 
     # 裁剪框不得超出画面
     if [ $((cx + cw)) -gt "$src_w" ]; then cw=$((src_w - cx)); fi
@@ -448,9 +557,6 @@ make_crop_preview() {
     if [ $((by + bh)) -gt "$vh" ]; then bh=$((vh - by)); fi
 
     # 采样点不得超过时长（短片回退到中点）
-    local dur
-    dur=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$src" 2>/dev/null)
-    dur="${dur:-0}"
     if awk -v d="$dur" 'BEGIN{exit !(d>0.5)}'; then
         at=$(awk -v a="$at" -v d="$dur" 'BEGIN{printf "%d", (a<d-0.5)?a:(d/2)}')
     else
@@ -540,8 +646,9 @@ copy_or_cut_video() {
         ffmpeg_cmd="$ffmpeg_cmd -to $end_time"
     fi
 
-    # 流复制：仅复制第一个视频流和所有音频流（使用?避免无对应流时报错）
-    ffmpeg_cmd="$ffmpeg_cmd -c:v copy -c:a copy -map 0:v:0? -map 0:a? -movflags +faststart -y \"$output_file\""
+    # 流复制：保留全部视频流与音频流（使用?避免无对应流时报错）
+    # 多视频流文件跳过编码时，绝不能只映射 0:v:0，否则第二条及之后的视频流会丢失
+    ffmpeg_cmd="$ffmpeg_cmd -c copy -map 0:v? -map 0:a? -movflags +faststart -y \"$output_file\""
 
     echo -e "${YELLOW}$(date '+%Y-%m-%d %H:%M:%S') 开始复制/剪切...${NC}"
     echo -e "${BLUE}执行：$ffmpeg_cmd${NC}"
@@ -756,7 +863,24 @@ encode_video() {
         return 1
     fi
 
-    read width height duration bitrate codec_name audio_codec <<< "$video_info"
+    local src_total src_audio video_count
+    read -r width height duration bitrate codec_name audio_codec src_total src_audio video_count <<< "$video_info"
+    [ "$audio_codec" = "-" ] && audio_codec=""
+    [ -z "$src_total" ] && src_total=0
+    [ -z "$src_audio" ] && src_audio=0
+    case "$video_count" in ''|*[!0-9]*) video_count=1 ;; esac
+    [ "$video_count" -lt 1 ] && video_count=1
+
+    # 判定用主视频流（v:0）真实平均码率，与目标视频码率同口径；
+    # 取不到时回退「全部视频流合计」，方向保守（更容易触发重编码）
+    local main_bitrate
+    main_bitrate=$(get_main_video_bitrate "$input_file" "$duration")
+    case "$main_bitrate" in ''|*[!0-9]*) main_bitrate=0 ;; esac
+    local bitrate_source="packet"
+    if [ "$main_bitrate" -le 0 ]; then
+        main_bitrate=$bitrate
+        bitrate_source="合计回退"
+    fi
     if [ $width -eq 0 ] || [ $height -eq 0 ]; then
         log_status "$filename" "ERROR" "无效的视频分辨率" "$log_file"
         echo -e "${RED}错误: 无法获取视频信息${NC}"
@@ -764,7 +888,10 @@ encode_video() {
     fi
 
     echo -e "分辨率: ${width}x${height}, 时长: ${duration}秒"
-    echo -e "原始码率: ${bitrate}kbps"
+    echo -e "原始视频码率(主): ${main_bitrate}kbps [${bitrate_source}] (全部视频流合计 ${bitrate}kbps / ${video_count}条, 总 ${src_total}kbps, 音频 ${src_audio}kbps)"
+    if [ "$video_count" -gt 1 ]; then
+        echo -e "${YELLOW}检测到 ${video_count} 条视频流：判定按主视频流(v:0)；重编码时输出仅写入主视频流${NC}"
+    fi
     echo -e "视频编码: $codec_name, 音频编码: $audio_codec"
 
     # 获取帧率并判断是否需要降低
@@ -947,14 +1074,15 @@ encode_video() {
     #---------------------------------------------------------------------
     # 6. 计算目标码率（基于最终缩放后的分辨率）
     #---------------------------------------------------------------------
+    # 目标视频轨码率（由分辨率基准推算，不含音频）
     local target_bitrate=$(calculate_bitrate $scaled_width $scaled_height)
-    echo -e "目标码率: ${target_bitrate}kbps"
+    echo -e "目标视频码率: ${target_bitrate}kbps"
 
     #---------------------------------------------------------------------
     # 7. 是否需要重新编码判断
     #    满足以下任一条件时必须编码：
     #    a) 需要缩放/裁剪/帧率降低
-    #    b) 原始码率 > 目标码率 × 1.2
+    #    b) 主视频流码率 > 目标视频码率 × bitrate_skip_ratio/100
     #    否则直接复制流
     #---------------------------------------------------------------------
     local need_encode=true
@@ -963,15 +1091,19 @@ encode_video() {
         [ "$need_scale" = true ] && echo -e "${YELLOW}需要缩放，重新编码${NC}"
         [ -n "$crop_params" ] && echo -e "${YELLOW}需要裁剪，重新编码${NC}"
         [ "$need_reduce_fps" = true ] && echo -e "${YELLOW}需要降低帧率，重新编码${NC}"
-    elif [ $bitrate -gt 0 ]; then
-        local threshold_bitrate=$(echo "$target_bitrate * 1.2" | bc 2>/dev/null | cut -d. -f1)
-        [ -z "$threshold_bitrate" ] && threshold_bitrate=$((target_bitrate + target_bitrate / 5))
-        if [ $bitrate -gt $threshold_bitrate ]; then
+    elif [ $main_bitrate -gt 0 ]; then
+        local ratio="${bitrate_skip_ratio:-120}"
+        case "$ratio" in ''|*[!0-9]*) ratio=120 ;; esac
+        [ "$ratio" -le 0 ] && ratio=120
+        # 同口径比较：主视频流码率 vs 目标视频码率
+        local threshold_bitrate=$(( target_bitrate * ratio / 100 ))
+        local ratio_text=$(awk -v r="$ratio" 'BEGIN { printf "%g", r/100 }')
+        if [ $main_bitrate -gt $threshold_bitrate ]; then
             need_encode=true
-            echo -e "${YELLOW}重新编码: 原始码率(${bitrate}kbps) > 目标码率(${target_bitrate}kbps) × 1.2${NC}"
+            echo -e "${YELLOW}重新编码: 主视频流码率(${main_bitrate}kbps) > 目标视频码率(${target_bitrate}kbps) × ${ratio_text}${NC}"
         else
             need_encode=false
-            echo -e "${BLUE}跳过编码: 原始码率(${bitrate}kbps) ≤ 目标码率(${target_bitrate}kbps) × 1.2${NC}"
+            echo -e "${BLUE}跳过编码: 主视频流码率(${main_bitrate}kbps) ≤ 目标视频码率(${target_bitrate}kbps) × ${ratio_text}${NC}"
         fi
     else
         echo -e "${YELLOW}无法获取原始码率，重新编码${NC}"
@@ -1069,6 +1201,7 @@ main() {
     fi
     echo -e "编码模式: $([ $enc_2pass -eq 1 ] && [ $enc_cuda -eq 0 ] && echo "2-pass" || echo "CRF/CQP")"
     echo -e "音频编码: $AUDIO_CODEC ${AUDIO_BITRATE}"
+    echo -e "码率基准(视频轨): ${bitrate_base}kbps@${bitrate_base_pixels}px, HEVC=${bitrate_hevc_scale}/1000"
     if [ -n "$height_refer" ]; then
         echo -e "高度参考值: ${height_refer}px (限制: ${height_limit}px)"
     fi
@@ -1108,6 +1241,7 @@ main() {
     if [ -n "$fps_limit" ]; then
         echo "帧率限制: ${fps_limit}fps" >> "$log_file"
     fi
+    echo "码率基准(视频轨): ${bitrate_base}kbps@${bitrate_base_pixels}px, HEVC=${bitrate_hevc_scale}/1000, 跳过阈值=${bitrate_skip_ratio}%" >> "$log_file"
     echo "" >> "$log_file"
 
     #---------------------------------------------------------------------
@@ -1124,14 +1258,6 @@ main() {
         echo "Ubuntu/Debian: sudo apt-get install jq"
         echo "CentOS/RHEL: sudo yum install jq"
         echo "macOS: brew install jq"
-        exit 1
-    fi
-    if ! command -v bc &> /dev/null; then
-        echo -e "${RED}错误: bc未安装，请先安装bc${NC}"
-        log_status "SYSTEM" "ERROR" "bc未安装" "$log_file"
-        echo "Ubuntu/Debian: sudo apt-get install bc"
-        echo "CentOS/RHEL: sudo yum install bc"
-        echo "macOS: brew install bc"
         exit 1
     fi
 

@@ -175,13 +175,13 @@ function Convert-ToNumber {
     return $v
 }
 
-# 秒数 -> hh:mm:ss（超过 24 小时自然进位，不按天截断）
+# 秒数 -> hh:mm:ss（时/分/秒均按整数截断，超过 24 小时自然进位，不按天截断）
 function Format-Duration {
     param([double]$Seconds)
     if ([double]::IsNaN($Seconds) -or [double]::IsInfinity($Seconds) -or $Seconds -lt 0) { $Seconds = 0 }
     $total = [int64][math]::Floor($Seconds)
-    $h = [int64]($total / 3600)
-    $m = [int64](($total % 3600) / 60)
+    $h = [int64][math]::Floor($total / 3600.0)
+    $m = [int64][math]::Floor(($total % 3600) / 60.0)
     $s = [int64]($total % 60)
     return ('{0:d2}:{1:d2}:{2:d2}' -f $h, $m, $s)
 }
@@ -422,10 +422,13 @@ function Get-VideoInfo {
     $codec = [string]$v.codec_name
     if ([string]::IsNullOrWhiteSpace($codec)) { $codec = 'unknown' }
 
+    $wVal = Convert-ToNumber ([string]$v.width)
+    $hVal = Convert-ToNumber ([string]$v.height)
+
     return @{
         Codec    = $codec
-        Width    = [int64](Convert-ToNumber ([string]$v.width))
-        Height   = [int64](Convert-ToNumber ([string]$v.height))
+        Width    = [int64][math]::Floor($wVal)
+        Height   = [int64][math]::Floor($hVal)
         Fps      = [string]$v.r_frame_rate
         Duration = $dur
         BitRate  = $nominal
