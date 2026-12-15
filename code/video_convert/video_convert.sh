@@ -838,9 +838,7 @@ encode_video() {
     local filename=$(basename -- "$input_file")
     local basename="${filename%.*}"
     local output_file="${output_dir}/${basename}-encoded.mp4"
-
     echo -e "${GREEN}开始处理:${NC} $filename"
-    echo -e "输出到: $output_file"
 
     # 确定实际编码模式（CUDA下2-pass会被降级）
     local actual_mode_name
@@ -917,6 +915,8 @@ encode_video() {
         if [[ "$time_range_clean" == *-* ]]; then
             start_time="${time_range_clean%-*}"
             end_time="${time_range_clean#*-}"
+            # 重命名输出文件，加上时间范围（将冒号替换为点号）
+            output_file="${output_dir}/${basename}-encoded-$(echo ${time_range_clean} | sed 's/:/./g').mp4"
         fi
     fi
 
@@ -1114,6 +1114,7 @@ encode_video() {
     if [ $only_probe -eq 1 ]; then
         return 0
     fi
+    echo -e "输出到: $output_file"
 
     # 如果无需编码，直接复制/剪切
     if [ "$need_encode" = false ]; then

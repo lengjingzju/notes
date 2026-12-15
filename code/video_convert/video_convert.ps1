@@ -1055,9 +1055,7 @@ function Encode-Video {
     $filename  = [System.IO.Path]::GetFileName($InputFile)
     $basename  = [System.IO.Path]::GetFileNameWithoutExtension($filename)
     $outputFile = Join-Path -Path $OutputDir -ChildPath ($basename + '-encoded.mp4')
-
     Write-Host "开始处理: $filename" -ForegroundColor Green
-    Write-Host "输出到: $outputFile"
 
     # 确定实际编码模式（CUDA下2-pass会被降级）
     if ($enc_cuda -eq 1 -and $enc_2pass -eq 1) {
@@ -1128,6 +1126,9 @@ function Encode-Video {
         if ($idx -ge 0) {
             $startTime = $clean.Substring(0, $idx)
             $endTime   = $clean.Substring($idx + 1)
+            # 重命名输出文件，加上时间范围（将冒号替换为点号）
+            $rangeFormatted = $clean -replace ':', '.'
+            $outputFile = Join-Path -Path $OutputDir -ChildPath ($basename + '-encoded-' + $rangeFormatted + '.mp4')
         }
     }
 
@@ -1331,6 +1332,7 @@ function Encode-Video {
     if ($only_probe -eq 1) {
         return $true
     }
+    Write-Host "输出到: $outputFile"
 
     # 如果无需编码，直接复制/剪切
     if (-not $needEncode) {
