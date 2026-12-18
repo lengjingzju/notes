@@ -75,6 +75,13 @@
 # 仅探测
 [int]$only_probe = 0            # 0 = 探测并执行编码；1 = 仅探测不编码
 
+# 全局裁剪窗口（格式 "(x,y,w,h)"，对整个任务生效）
+# 优先级：配置文件中该行指定的 (x,y,w,h) > 本项 > auto_crop 自动黑边探测
+# 留空 ""、格式非法或窗口超出源画面（x+w>宽 / y+h>高）时本项不生效；
+# 此时若 auto_crop>0，自动黑边探测仍按原逻辑继续生效。
+# 示例：$crop_window = "(400,0,480,720)"
+[string]$crop_window = ""
+
 # 自动黑边探测（仅在没有手动指定 crop 参数时生效）
 [int]$auto_crop = 0             # 0 = 关闭自动探测
                                 # >0 = 开启，值为「从片头采样的秒数」（如 5 表示采样前 5 秒）
@@ -267,12 +274,12 @@ function Show-Help {
         Write-Host "硬件加速: CUDA (NVENC)"
     }
     if (-not [string]::IsNullOrEmpty($height_refer)) {
-        Write-Host "高度参考值: ${height_refer}px (限制: ${height_limit}px)"
+        Write-Host "高度参考: ${height_refer}px (限制: ${height_limit}px)"
     }
     if (-not [string]::IsNullOrEmpty($fps_limit)) {
         Write-Host "帧率限制: ${fps_limit}fps"
     }
-    Write-Host "码率基准(视频轨): ${bitrate_base}kbps@${bitrate_base_pixels}px, HEVC=${bitrate_hevc_scale}/1000, 跳过阈值=${bitrate_skip_ratio}%"
+    Write-Host "码率基准: 视频轨: ${bitrate_base}kbps@${bitrate_base_pixels}px, HEVC=${bitrate_hevc_scale}/1000, 跳过阈值=${bitrate_skip_ratio}%"
 
     $self = if ($PSCommandPath) { $PSCommandPath } else { 'video_convert.ps1' }
 
@@ -295,6 +302,8 @@ function Show-Help {
     Write-Host "  如果设置了fps_limit，系统会将高于此帧率的视频降低到fps_limit"
     Write-Host "  auto_crop>0 时开启自动去黑边，其值即从片头采样的秒数（0=关闭）"
     Write-Host "  自动探测仅在未手动指定 (x,y,w,h) 时生效；crop_black 调黑边判定阈值，crop_threshold 调最小裁剪量"
+    Write-Host "  crop_window=`"(x,y,w,h)`" 为全局裁剪窗口：优先级低于配置文件指定、高于 auto_crop"
+    Write-Host "  该窗口为空、格式非法或超出源画面时不生效，此时 auto_crop 仍可继续生效"
     Write-Host "  crop_preview=1 时，自动裁剪生效会在输出目录生成 <原名>_裁剪预览.png（绿框=保留，压暗=裁掉）"
     Write-Host "  CUDA模式下2-pass会被强制降为CQP恒定质量模式"
     Write-Host "  多视频流文件按主视频流(v:0)码率判定；跳过编码时保留全部视频流，重编码时仅写入主视频流"
@@ -591,6 +600,24 @@ function Log-Status {
         'SKIPPED' { Append-Log $LogFile "[~] 跳过: $Filename - $Message" }
         'ERROR'   { Append-Log $LogFile "[✗] 错误: $Filename - $Message" }
     }
+}
+
+#==============================================================================
+# 全局裁剪窗口校验
+# 参数：$Window - 窗口字符串 "(x,y,w,h)"，$SrcWidth / $SrcHeight - 源画面宽高
+# 返回：合法时输出规范化后的 "(x,y,w,h)"；空 / 格式非法 / 超出画面输出空字符串
+# 判定：四项均为非负整数，w、h 必须 >0，且 x+w≤源宽、y+h≤源高
+#==============================================================================
+function Test-CropWindow {
+    param([string]$Window, [int]$SrcWidth, [int]$SrcHeight)
+
+    if ([string]::IsNullOrWhiteSpace($Window)) { return '' }
+    if ($Window -notmatch '^\((\d+),(\d+),(\d+),(\d+)\)$') { return '' }
+    $x = [int]$Matches[1]; $y = [int]$Matches[2]
+    $w = [int]$Matches[3]; $h = [int]$Matches[4]
+    if ($w -le 0 -or $h -le 0) { return '' }
+    if (($x + $w) -gt $SrcWidth -or ($y + $h) -gt $SrcHeight) { return '' }
+    return "($x,$y,$w,$h)"
 }
 
 #==============================================================================
@@ -1139,8 +1166,22 @@ function Encode-Video {
     $actualHeight = $info.Height
     $filterChain  = ''
 
-    # 2.5 自动黑边探测：auto_crop>0 且未手动指定 crop 时生效
+    # 3.1 全局裁剪窗口：仅在该行未指定 (x,y,w,h) 时参与，优先级高于 auto_crop
+    #     校验通过则复用手动裁剪的解析与滤镜拼接；不通过时 $CropParams 保持为空，
+    #     下方 auto_crop 分支仍可继续生效
+    if ([string]::IsNullOrEmpty($CropParams) -and -not [string]::IsNullOrWhiteSpace($crop_window)) {
+        $cwNorm = Test-CropWindow -Window $crop_window -SrcWidth $info.Width -SrcHeight $info.Height
+        if (-not [string]::IsNullOrEmpty($cwNorm)) {
+            $CropParams = $cwNorm
+            Write-Host "全局裁剪窗口生效: $CropParams (源 $($info.Width)x$($info.Height))，应用" -ForegroundColor Blue
+        } else {
+            Write-Host "全局裁剪窗口无效：$crop_window (源 $($info.Width)x$($info.Height))，忽略" -ForegroundColor Yellow
+        }
+    }
+
+    # 3.2 自动黑边探测：auto_crop>0 且未手动指定 crop 时生效
     #     auto_crop 的值即采样秒数；探测失败/面积异常/裁剪量不足时保持 $CropParams 为空，走原逻辑
+    #     全局裁剪窗口已生效时 $CropParams 非空，本分支自动跳过
     if ($auto_crop -gt 0 -and [string]::IsNullOrEmpty($CropParams)) {
         Write-Host "自动黑边探测中 (采样 ${auto_crop}s, 阈值 ${crop_black})..." -ForegroundColor Yellow
         $detected = Detect-Crop -InputFile $InputFile -SampleSecs $auto_crop -BlackThreshold $crop_black
@@ -1411,12 +1452,15 @@ function main {
     $modeText = if ($enc_2pass -eq 1 -and $enc_cuda -eq 0) { '2-pass' } else { 'CRF/CQP' }
     Write-Host "编码模式: $modeText"
     Write-Host "音频编码: $AUDIO_CODEC $AUDIO_BITRATE"
-    Write-Host "码率基准(视频轨): ${bitrate_base}kbps@${bitrate_base_pixels}px, HEVC=${bitrate_hevc_scale}/1000"
+    Write-Host "码率基准: 视频轨: ${bitrate_base}kbps@${bitrate_base_pixels}px, HEVC=${bitrate_hevc_scale}/1000"
     if (-not [string]::IsNullOrEmpty($height_refer)) {
-        Write-Host "高度参考值: ${height_refer}px (限制: ${height_limit}px)"
+        Write-Host "高度参考: ${height_refer}px (限制: ${height_limit}px)"
     }
     if (-not [string]::IsNullOrEmpty($fps_limit)) {
         Write-Host "帧率限制: ${fps_limit}fps"
+    }
+    if (-not [string]::IsNullOrWhiteSpace($crop_window)) {
+        Write-Host "全局裁剪: $crop_window"
     }
     if ($auto_crop -gt 0) {
         $pvTip = if ($crop_preview -eq 1) { "开" } else { "关" }
@@ -1444,14 +1488,16 @@ function main {
     Append-Log $logFile "输出目录: $outDir"
     Append-Log $logFile "配置: $CODEC_NAME, 模式: $modeText"
     if (-not [string]::IsNullOrEmpty($height_refer)) {
-        Append-Log $logFile "高度参考值: ${height_refer}px (限制: ${height_limit}px)"
+        Append-Log $logFile "高度参考: ${height_refer}px (限制: ${height_limit}px)"
     }
     if (-not [string]::IsNullOrEmpty($fps_limit)) {
         Append-Log $logFile "帧率限制: ${fps_limit}fps"
     }
-    Append-Log $logFile "码率基准(视频轨): ${bitrate_base}kbps@${bitrate_base_pixels}px, HEVC=${bitrate_hevc_scale}/1000, 跳过阈值=${bitrate_skip_ratio}%"
+    Append-Log $logFile "码率基准: 视频轨: ${bitrate_base}kbps@${bitrate_base_pixels}px, HEVC=${bitrate_hevc_scale}/1000, 跳过阈值=${bitrate_skip_ratio}%"
+    if (-not [string]::IsNullOrWhiteSpace($crop_window)) {
+        Append-Log $logFile "全局裁剪: $crop_window"
+    }
     Append-Log $logFile ''
-
     #---------------------------------------------------------------------
     # 检查必要的依赖工具（jq / bc 已由 PowerShell 原生替代，无需安装）
     #---------------------------------------------------------------------

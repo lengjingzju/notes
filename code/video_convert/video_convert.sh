@@ -62,6 +62,13 @@ AUDIO_BITRATE="64k"
 # 仅探测
 only_probe=0        # 0 = 探测并执行编码；1 = 仅探测不编码
 
+# 全局裁剪窗口（格式 "(x,y,w,h)"，对整个任务生效）
+# 优先级：配置文件中该行指定的 (x,y,w,h) > 本项 > auto_crop 自动黑边探测
+# 留空 ""、格式非法或窗口超出源画面（x+w>宽 / y+h>高）时本项不生效；
+# 此时若 auto_crop>0，自动黑边探测仍按原逻辑继续生效。
+# 示例：crop_window="(400,0,480,720)"
+crop_window=""
+
 # 自动黑边探测（仅在没有手动指定 crop 参数时生效）
 auto_crop=0         # 0 = 关闭自动探测
                     # >0 = 开启，值为「从片头采样的秒数」（如 5 表示采样前 5 秒）
@@ -133,12 +140,12 @@ show_help() {
         echo "硬件加速: CUDA (NVENC)"
     fi
     if [ -n "$height_refer" ]; then
-        echo "高度参考值: ${height_refer}px (限制: ${height_limit}px)"
+        echo "高度参考: ${height_refer}px (限制: ${height_limit}px)"
     fi
     if [ -n "$fps_limit" ]; then
         echo "帧率限制: ${fps_limit}fps"
     fi
-    echo "码率基准(视频轨): ${bitrate_base}kbps@${bitrate_base_pixels}px, HEVC=${bitrate_hevc_scale}/1000, 跳过阈值=${bitrate_skip_ratio}%"
+    echo "码率基准: 视频轨: ${bitrate_base}kbps@${bitrate_base_pixels}px, HEVC=${bitrate_hevc_scale}/1000, 跳过阈值=${bitrate_skip_ratio}%"
     echo ""
     echo "用法:"
     echo "  $0 <输入目录> <输出目录>     处理目录下所有视频文件"
@@ -158,6 +165,8 @@ show_help() {
     echo "  如果设置了fps_limit，系统会将高于此帧率的视频降低到fps_limit"
     echo "  auto_crop>0 时开启自动去黑边，其值即从片头采样的秒数（0=关闭）"
     echo "  自动探测仅在未手动指定 (x,y,w,h) 时生效；crop_black 调黑边判定阈值，crop_threshold 调最小裁剪量"
+    echo "  crop_window=\"(x,y,w,h)\" 为全局裁剪窗口：优先级低于配置文件指定、高于 auto_crop"
+    echo "  该窗口为空、格式非法或超出源画面时不生效，此时 auto_crop 仍可继续生效"
     echo "  crop_preview=1 时，自动裁剪生效会在输出目录生成 <原名>_裁剪预览.png（绿框=保留，压暗=裁掉）"
     echo "  CUDA模式下2-pass会被强制降为CQP恒定质量模式"
     echo "  多视频流文件按主视频流(v:0)码率判定；跳过编码时保留全部视频流，重编码时仅写入主视频流"
@@ -430,6 +439,24 @@ log_status() {
             echo -e "${RED}[✗] 错误: $filename - $message${NC}" >> "$log_file"
             ;;
     esac
+}
+
+#==============================================================================
+# 全局裁剪窗口校验
+# 参数：$1 - 窗口字符串 "(x,y,w,h)"，$2 - 源画面宽，$3 - 源画面高
+# 返回：合法时输出规范化后的 "(x,y,w,h)" 并回 0；空 / 格式非法 / 超出画面输出空并回 1
+# 判定：四项均为非负整数，w、h 必须 >0，且 x+w≤源宽、y+h≤源高
+#==============================================================================
+validate_crop_window() {
+    local win="$1" sw="$2" sh="$3"
+    [ -z "$win" ] && return 1
+    [[ "$win" =~ ^\(([0-9]+),([0-9]+),([0-9]+),([0-9]+)\)$ ]] || return 1
+    local x=${BASH_REMATCH[1]} y=${BASH_REMATCH[2]}
+    local w=${BASH_REMATCH[3]} h=${BASH_REMATCH[4]}
+    [ "$w" -gt 0 ] && [ "$h" -gt 0 ] || return 1
+    [ $((x + w)) -le "$sw" ] && [ $((y + h)) -le "$sh" ] || return 1
+    printf '(%s,%s,%s,%s)' "$x" "$y" "$w" "$h"
+    return 0
 }
 
 #==============================================================================
@@ -927,8 +954,23 @@ encode_video() {
     local actual_height=$height
     local filter_complex=""
 
-    # 2.5 自动黑边探测：auto_crop>0 且未手动指定 crop 时生效
+    # 3.1 全局裁剪窗口：仅在该行未指定 (x,y,w,h) 时参与，优先级高于 auto_crop
+    #     校验通过则复用手动裁剪的解析与滤镜拼接；不通过时 crop_params 保持为空，
+    #     下方 auto_crop 分支仍可继续生效
+    if [ -z "$crop_params" ] && [ -n "${crop_window:-}" ]; then
+        local cw_norm
+        cw_norm=$(validate_crop_window "$crop_window" "$width" "$height") || cw_norm=''
+        if [ -n "$cw_norm" ]; then
+            crop_params="$cw_norm"
+            echo -e "${BLUE}全局裁剪窗口生效: $crop_params (源 ${width}x${height})，应用${NC}"
+        else
+            echo -e "${YELLOW}全局裁剪窗口无效: $crop_window (源 ${width}x${height})，忽略${NC}"
+        fi
+    fi
+
+    # 3.2 自动黑边探测：auto_crop>0 且未手动指定 crop 时生效
     #     auto_crop 的值即采样秒数；探测失败/面积异常/裁剪量不足时保持 crop_params 为空，走原逻辑
+    #     全局裁剪窗口已生效时 crop_params 非空，本分支自动跳过
     if [ "$auto_crop" -gt 0 ] && [ -z "$crop_params" ]; then
         echo -e "${YELLOW}自动黑边探测中 (采样 ${auto_crop}s, 阈值 ${crop_black})...${NC}"
         detect_crop "$input_file" "$auto_crop" "$crop_black"
@@ -1202,12 +1244,15 @@ main() {
     fi
     echo -e "编码模式: $([ $enc_2pass -eq 1 ] && [ $enc_cuda -eq 0 ] && echo "2-pass" || echo "CRF/CQP")"
     echo -e "音频编码: $AUDIO_CODEC ${AUDIO_BITRATE}"
-    echo -e "码率基准(视频轨): ${bitrate_base}kbps@${bitrate_base_pixels}px, HEVC=${bitrate_hevc_scale}/1000"
+    echo -e "码率基准: 视频轨: ${bitrate_base}kbps@${bitrate_base_pixels}px, HEVC=${bitrate_hevc_scale}/1000"
     if [ -n "$height_refer" ]; then
-        echo -e "高度参考值: ${height_refer}px (限制: ${height_limit}px)"
+        echo -e "高度参考: ${height_refer}px (限制: ${height_limit}px)"
     fi
     if [ -n "$fps_limit" ]; then
         echo -e "帧率限制: ${fps_limit}fps"
+    fi
+    if [ -n "${crop_window:-}" ]; then
+        echo -e "全局裁剪: ${crop_window}"
     fi
     if [ "${auto_crop:-0}" -gt 0 ]; then
         local pv_tip="关"; [ "${crop_preview:-0}" -eq 1 ] && pv_tip="开"
@@ -1237,12 +1282,15 @@ main() {
     echo "输出目录: $output_dir" >> "$log_file"
     echo "配置: $CODEC_NAME, 模式: $([ $enc_2pass -eq 1 ] && [ $enc_cuda -eq 0 ] && echo "2-pass" || echo "CRF/CQP")" >> "$log_file"
     if [ -n "$height_refer" ]; then
-        echo "高度参考值: ${height_refer}px (限制: ${height_limit}px)" >> "$log_file"
+        echo "高度参考: ${height_refer}px (限制: ${height_limit}px)" >> "$log_file"
     fi
     if [ -n "$fps_limit" ]; then
         echo "帧率限制: ${fps_limit}fps" >> "$log_file"
     fi
     echo "码率基准(视频轨): ${bitrate_base}kbps@${bitrate_base_pixels}px, HEVC=${bitrate_hevc_scale}/1000, 跳过阈值=${bitrate_skip_ratio}%" >> "$log_file"
+    if [ -n "${crop_window:-}" ]; then
+        echo "全局裁剪: ${crop_window}" >> "$log_file"
+    fi
     echo "" >> "$log_file"
 
     #---------------------------------------------------------------------
