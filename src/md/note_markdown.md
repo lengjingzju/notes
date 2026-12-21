@@ -1,8 +1,8 @@
 # Markdown 使用笔记
 
 - **作者**：冷静
-- **日期**：2026-12-11
-- **版本**：v0.0.2
+- **日期**：2026-12-21
+- **版本**：v0.0.3
 - **链接**：https://github.com/lengjingzju/notes
 
 > 本文系统整理 Markdown 的写作语法、扩展能力与工具链配置，覆盖 CommonMark / GFM 基础语法、Mermaid 图表、LaTeX 数学公式，以及 mdbook、Markdown Preview Enhanced / crossnote 与 Typora 三套工具链的落地方式。全文按「语法规范 → 基础语法 → 图表与公式 → 工具链」组织，章节统一编号，同类写法集中说明，避免重复。
@@ -45,12 +45,12 @@ Markdown Preview Enhanced (MPE) 是面向 VS Code 的开源插件，采用 Unive
   多行注释
   常用于隐藏 Mermaid 源码或导入指令
 -->
-\*这不是斜体\*   \# 这不是标题   \[不是链接\]   \$ 不是公式定界符
+\*这不是斜体\*   \# 这不是标题   \$ 不是公式定界符
 ````
 
 **效果**
 
-\*这不是斜体\*   \# 这不是标题   \[不是链接\]   \$ 不是公式定界符
+\*这不是斜体\*   \# 这不是标题   \$ 不是公式定界符
 
 完整的可转义 ASCII 标点如下。反斜杠只对表中字符有效；行尾反斜杠表示硬换行，不要与转义混用。
 
@@ -119,7 +119,7 @@ GitHub 能渲染脚注和 `> [!NOTE]`，不代表 `cmark-gfm` 等解析库默认
 
 * 标注 **语法** 的段落一律用 `四反引号 markdown` 围栏展示源码，不使用缩进代码块；标注 **效果** 的段落按 Markdown 规则实际渲染
 * 要展示「本身带三反引号」的代码，外层必须用四个反引号，否则内层围栏会提前闭合，把语法显示成效果
-* `[TOC]`、`@import`、include 指令、`admonish` 围栏、`$...$` 等会被工具直接消费的写法，演示时一律放进代码块
+* `[TOC]`、`@import`、include 指令、`admonish` 围栏、`$...$` 等会被工具直接消费的写法，演示时一律放进代码块；include 指令还须在左花括号前加反斜杠转义，详见 [7.6 文件包含指令](#76-文件包含指令)
 * 凡带「扩展语法」标注的写法，均非 CommonMark / GFM 规范内容
 * 标题、段落、代码块、表格、列表前后各留一个空行；段落之间留一个空行，不要用空格缩进段落
 * 独立的配置原文与脚本用带语言标记的围栏，以便语法高亮
@@ -1158,13 +1158,18 @@ Markdown 可以直接使用 HTML 设置字体、颜色、尺寸与对齐方式�
 
 ## 4. Mermaid 图表
 
-绘图使用 [Mermaid](https://mermaid.js.org/intro/) 语法，代码围栏的语言标记为 `mermaid`。图关键字上一行可加入 `%% 注释的内容` 表示注释。本章按「通用规则 → 流程与状态 → 结构与交互 → 项目与流程管理 → 数据图表」分组，以官方文档 `docs/syntax/` 的 33 种图类型为索引，对可稳定渲染的类型逐一给出中文语法说明、可复制的源码与实际渲染效果；跨宿主渲染报错的类型只保留清单条目。
+绘图使用 [Mermaid](https://mermaid.js.org/intro/) 语法，代码围栏的语言标记为 `mermaid`。图关键字上一行可加入 `%% 注释的内容` 表示注释。本章按「通用规则 → 流程与状态 → 结构与交互 → 层级与布局 → 项目、流程与分析 → 数据图表」分组，以官方文档 `docs/syntax/` 的 33 种图类型为索引，对每种类型给出中文语法说明、可复制的源码与实际渲染效果；每组按常用程度排列，4.1.3 清单的行序与 4.2–4.6 的章节顺序一致。
 
 ### 4.1 通用规则
 
 #### 4.1.1 基本写法
 
 一张图由「图类型声明 + 图内容」构成，声明必须写在第一行；注释用 `%%`，可独占一行或跟在语句行尾。
+
+* 围栏语言标记固定为 `mermaid`，围栏顶格写，前后各留一个空行
+* 声明关键字决定后续语句的语法，例如 `flowchart TD`、`sequenceDiagram`、`stateDiagram-v2`
+* 图内容靠缩进或语句顺序表达层级，同一张图内不要混用别的图类型的语句
+* `%%` 注释不参与渲染；需要隐藏源码时可用 [2.5 引用语法与提示块](#25-引用语法与提示块) 的 `<details>` 写法
 
 **语法**
 
@@ -1190,7 +1195,7 @@ Markdown 可以直接使用 HTML 设置字体、颜色、尺寸与对齐方式�
 
 #### 4.1.2 版本与关键字迁移
 
-Mermaid 当前已发展到 v11 / v12，v13 处于 beta。官网公告称 v13 改为 DOM-free、按插件拆包，flowchart-only 包约 100 kB，渲染速度约为 v12 的 50 倍，语法保持不变。两处最容易过时的写法：
+Mermaid 当前已发展到 v11 / v12，v13 处于 beta。官网公告称 v13 改为 DOM-free、按插件拆包，flowchart-only 包约 100 kB，渲染速度约为 v12 的 50 倍，语法保持不变。以下几处最容易过时的写法：
 
 | 旧写法 | 新写法 | 说明 |
 | --- | --- | --- |
@@ -1221,43 +1226,43 @@ flowchart LR
 
 #### 4.1.3 官方图类型完整清单
 
-下表按官方文档 `docs/syntax/` 目录收录的 33 种图类型整理，作为索引使用。带 `-beta` 后缀的关键字**不能省略后缀**；「详解位置」指向本章对应小节，标为 `—` 的类型在 crossnote 内置 Mermaid 中渲染报错，不收录示例。mdbook 与 Typora 能否渲染取决于各自捆绑的 Mermaid 版本，正式交付前请用 `mmdc` 固定版本批量渲染校验。
+下表按官方文档 `docs/syntax/` 目录收录的 33 种图类型整理，行序与本章 4.2–4.6 的章节顺序一致，同类图按常用程度排列。带 `-beta` 后缀的关键字**不能省略后缀**；「详解位置」指向对应小节。mdbook 与 Typora 能否渲染取决于各自捆绑的 Mermaid 版本，`MPE-v0.8.44` / `crossnote-v0.9.51` (`mermaid-v12.4.1`) 实测支持表中全部类型；正式交付前请用 `mmdc` 固定版本批量渲染校验。
 
 | # | 图类型 | 关键字 | 状态 / 版本 | 用途 | 详解位置 |
 | --- | --- | --- | --- | --- | --- |
-| 1 | 流程图 | `flowchart` / `graph` | 稳定，v8 | 流程、决策、请求路径 | 4.2.2 |
-| 2 | 时序图 | `sequenceDiagram` | 稳定，v8 | 对象间按时间顺序的消息 | 4.3.1 |
-| 3 | 类图 | `classDiagram` | 稳定，v8 | 类、接口、继承与关联 | 4.3.2 |
-| 4 | 状态图 | `stateDiagram-v2` / `stateDiagram` | 稳定，v8.13+ | 状态机、生命周期 | 4.2.1 |
-| 5 | ER 图 | `erDiagram` | 稳定，v9.1 | 数据库实体关系 | 4.3.3 |
-| 6 | 甘特图 | `gantt` | 稳定，v8 | 排期、依赖、里程碑 | 4.4.1 |
-| 7 | 饼图 | `pie` | 稳定，v8 | 占比 | 4.5.1 |
-| 8 | 用户旅程图 | `journey` | 稳定，v9 | 体验触点与满意度 | 4.4.5 |
-| 9 | 思维导图 | `mindmap` | 稳定，v9.1 | 头脑风暴、层级结构 | 4.2.3 |
-| 10 | Git 图 | `gitGraph` | 稳定，v9.4 | 分支、合并、标签 | 4.4.3 |
-| 11 | 时间线 | `timeline` | 稳定，v10.2 | 按年代排列事件 | 4.4.2 |
-| 12 | 象限图 | `quadrantChart` | 稳定，v10 | 四象限优先级分析 | 4.5.2 |
-| 13 | XY 图 | `xychart-beta` | beta，v10.0 | 柱状图 / 折线图 | — |
-| 14 | 桑基图 | `sankey-beta` | beta，v10.3 | 流量守恒与分流 | — |
-| 15 | 需求图 | `requirementDiagram` | 稳定，v9.3 | SysML 需求跟踪与验证 | 4.3.4 |
-| 16 | C4 图 | `C4Context` / `C4Container` / `C4Component` / `C4Dynamic` / `C4Deployment` | 实验起于 v8.2 | 软件架构分层 | 4.3.5 |
-| 17 | 方块图 | `block` / `block-beta` | beta，v11.0 | 手动网格排版 | 4.2.7 |
-| 18 | 数据包图 | `packet` / `packet-beta` | v11.0 | 二进制报文位域 | 4.3.7 |
-| 19 | 架构图 | `architecture-beta` | v11.1 | 带图标的部署结构 | 4.3.6 |
-| 20 | 雷达图 | `radar-beta` | v11.6 | 多维度对比 | 4.5.3 |
-| 21 | 矩形树图 | `treemap` / `treemap-beta` | v11.7 | 面积表示占比的层级图 | 4.5.4 |
-| 22 | 看板图 | `kanban` | 新 | 待办 / 进行中 / 已完成 | 4.4.4 |
-| 23 | ZenUML | `zenuml` | 实验性 | 类 UML 的嵌套时序 | — |
-| 24 | 韦恩图 | `venn-beta` | 新 | 集合交集 | 4.5.5 |
-| 25 | 鱼骨图 | `ishikawa-beta` | 新 | 根因分析 | 4.4.6 |
-| 26 | Wardley 地图 | `wardley-beta` | 新 | 价值链与演化程度 | 4.4.8 |
-| 27 | 目录树 | `treeView-beta` | 新 | 文件 / 目录结构 | 4.2.6 |
-| 28 | 铁路语法图 | `railroad-ebnf-beta` | 新 | EBNF 语法规则 | 4.2.5 |
-| 29 | Cynefin 图 | `cynefin-beta` | 新 | 清晰 / 繁杂 / 复杂 / 混乱域 | 4.4.9 |
-| 30 | 事件建模图 | `eventmodeling` | 新 | 命令、事件与读模型 | 4.4.7 |
-| 31 | 泳道图 | `swimlane-beta` / flowchart 子图 | 实验性 | 跨角色流程分栏 | 4.2.8 |
-| 32 | 用例图 | `usecase-beta` | v13 新 | 参与者与系统用例 | 4.3.8 |
-| 33 | Agent 流程图 | `agentflow` | v13 新 | AI Agent / 工具调用流程 | 4.2.4 |
+| 1 | 流程图 | `flowchart` / `graph` | 稳定，v8 | 流程、决策、请求路径 | 4.2.1 |
+| 2 | 状态图 | `stateDiagram-v2` / `stateDiagram` | 稳定，v8.13+ | 状态机、生命周期 | 4.2.2 |
+| 3 | 泳道图 | `swimlane-beta` / flowchart 子图 | 实验性 | 跨角色流程分栏 | 4.2.3 |
+| 4 | Agent 流程图 | `agentflow` | v12.4.1 实测 | AI Agent / 工具调用流程 | 4.2.4 |
+| 5 | 时序图 | `sequenceDiagram` | 稳定，v8 | 对象间按时间顺序的消息 | 4.3.1 |
+| 6 | 类图 | `classDiagram` | 稳定，v8 | 类、接口、继承与关联 | 4.3.2 |
+| 7 | ER 图 | `erDiagram` | 稳定，v9.1 | 数据库实体关系 | 4.3.3 |
+| 8 | C4 图 | `C4Context` / `C4Container` / `C4Component` / `C4Dynamic` / `C4Deployment` | 实验起于 v8.2 | 软件架构分层 | 4.3.4 |
+| 9 | 架构图 | `architecture-beta` | v11.1 | 带图标的部署结构 | 4.3.5 |
+| 10 | 用例图 | `usecase-beta` | v12.4.1 实测 | 参与者与系统用例 | 4.3.6 |
+| 11 | ZenUML | `zenuml` | 实验性 | 类 UML 的嵌套时序 | 4.3.7 |
+| 12 | 需求图 | `requirementDiagram` | 稳定，v9.3 | SysML 需求跟踪与验证 | 4.3.8 |
+| 13 | 数据包图 | `packet` / `packet-beta` | v11.0 | 二进制报文位域 | 4.3.9 |
+| 14 | 思维导图 | `mindmap` | 稳定，v9.1 | 头脑风暴、层级结构 | 4.4.1 |
+| 15 | 目录树 | `treeView-beta` | 新 | 文件 / 目录结构 | 4.4.2 |
+| 16 | 方块图 | `block` / `block-beta` | beta，v11.0 | 手动网格排版 | 4.4.3 |
+| 17 | 铁路语法图 | `railroad-ebnf-beta` | 新 | EBNF 语法规则 | 4.4.4 |
+| 18 | 甘特图 | `gantt` | 稳定，v8 | 排期、依赖、里程碑 | 4.5.1 |
+| 19 | 时间线 | `timeline` | 稳定，v10.2 | 按年代排列事件 | 4.5.2 |
+| 20 | Git 图 | `gitGraph` | 稳定，v9.4 | 分支、合并、标签 | 4.5.3 |
+| 21 | 看板图 | `kanban` | 新 | 待办 / 进行中 / 已完成 | 4.5.4 |
+| 22 | 用户旅程图 | `journey` | 稳定，v9 | 体验触点与满意度 | 4.5.5 |
+| 23 | 事件建模图 | `eventmodeling` | 新 | 命令、事件与读模型 | 4.5.6 |
+| 24 | 鱼骨图 | `ishikawa-beta` | 新 | 根因分析 | 4.5.7 |
+| 25 | Wardley 地图 | `wardley-beta` | 新 | 价值链与演化程度 | 4.5.8 |
+| 26 | Cynefin 图 | `cynefin-beta` | 新 | 清晰 / 繁杂 / 复杂 / 混乱域 | 4.5.9 |
+| 27 | 饼图 | `pie` | 稳定，v8 | 占比 | 4.6.1 |
+| 28 | XY 图 | `xychart-beta` | beta，v10.0 | 柱状图 / 折线图 | 4.6.2 |
+| 29 | 象限图 | `quadrantChart` | 稳定，v10 | 四象限优先级分析 | 4.6.3 |
+| 30 | 雷达图 | `radar-beta` | v11.6 | 多维度对比 | 4.6.4 |
+| 31 | 矩形树图 | `treemap` / `treemap-beta` | v11.7 | 面积表示占比的层级图 | 4.6.5 |
+| 32 | 韦恩图 | `venn-beta` | 新 | 集合交集 | 4.6.6 |
+| 33 | 桑基图 | `sankey-beta` | beta，v10.3 | 流量守恒与分流 | 4.6.7 |
 
 **兼容性与渲染兜底**
 
@@ -1275,8 +1280,7 @@ flowchart LR
     * `stateDiagram-v2` `graph` `flowchart` `sequenceDiagram` `classDiagram` `erDiagram` `gantt` `journey` `pie`
 * `mdbook-mermaid-v0.16.2` (`mermaid-v11.6.0`) 支持的类型除上面外还有：
     * `mindmap` `requirementDiagram` `C4Context` `architecture-beta` `packet-beta` `timeline` `gitGraph` `kanban` `quadrantChart` `radar-beta`
-* `MPE-v0.8.40` / `crossnote-v0.9.40` (`mermaid-v12.0.0`) 支持的类型除了下面4种都支持：
-    * `agentflow` `zenuml` `xychart-beta` `sankey-beta` （其中 `xychart-beta` `sankey-beta` 渲染命令直接报错）
+* `MPE-v0.8.44` / `crossnote-v0.9.51` (`mermaid-v12.4.1`) 上表列出的所有类型都支持
 
 #### 4.1.4 通用配置、主题与样式
 
@@ -1334,210 +1338,9 @@ flowchart LR
 
 ### 4.2 流程与状态图
 
-#### 4.2.1 状态图 `stateDiagram-v2`
+描述过程的推进与状态的迁移：节点、连线、转换与分支是主要表达手段。
 
-官方当前推荐 `stateDiagram-v2`；旧 `stateDiagram` 标注为 Older renderer，保留兼容但新特性（复合状态、并发分区、`note`、`classDef`，以及 v12 起的 neo 外观与 ELK 布局）均以 v2 为准。本节示例统一使用 v2。
-
-* 开始节点和结束节点通过 `[*]` 声明
-* 状态描述语法：`state "状态描述性文字" as 状态ID` 或 `状态ID : 状态描述性文字`
-* 状态转换：`状态ID1 --> 状态ID2`；带描述：`状态ID1 --> 状态ID2 : 状态描述性文字`
-* 状态嵌套：用大括号 `{ }` 描述子状态
-
-**语法**
-
-````markdown
-```mermaid
-stateDiagram-v2
-    [*] --> 第一层
-    第一层 --> 第二层
-    第一层 --> 第三层
-
-    state 第一层 {
-        [*] --> 第一层子节点
-        第一层子节点 --> [*]
-    }
-    state 第二层 {
-        [*] --> 第二层子节点
-        第二层子节点 --> [*]
-    }
-    state 第三层 {
-        [*] --> 第三层子节点
-        第三层子节点 --> [*]
-        state 第三层子节点 {
-            [*] --> 第四层子节点
-            第四层子节点 --> [*]
-        }
-    }
-```
-````
-
-**效果**
-
-```mermaid
-stateDiagram-v2
-    [*] --> 第一层
-    第一层 --> 第二层
-    第一层 --> 第三层
-
-    state 第一层 {
-        [*] --> 第一层子节点
-        第一层子节点 --> [*]
-    }
-    state 第二层 {
-        [*] --> 第二层子节点
-        第二层子节点 --> [*]
-    }
-    state 第三层 {
-        [*] --> 第三层子节点
-        第三层子节点 --> [*]
-        state 第三层子节点 {
-            [*] --> 第四层子节点
-            第四层子节点 --> [*]
-        }
-    }
-```
-
-使用 `<<fork>>` 描述分支，使用 `<<join>>` 描述聚合。
-
-**语法**
-
-````markdown
-```mermaid
-stateDiagram-v2
-    state 分支 <<fork>>
-        分支 --> 分支2
-        分支 --> 分支3
-
-    state 合并 <<join>>
-        分支2 --> 合并
-        分支3 --> 合并
-
-    [*] --> 分支
-    合并 --> 状态4
-    状态4 --> [*]
-```
-````
-
-**效果**
-
-```mermaid
-stateDiagram-v2
-    state 分支 <<fork>>
-        分支 --> 分支2
-        分支 --> 分支3
-
-    state 合并 <<join>>
-        分支2 --> 合并
-        分支3 --> 合并
-
-    [*] --> 分支
-    合并 --> 状态4
-    状态4 --> [*]
-```
-
-下图把订单履约过程写成状态机，演示分支与终态的组合。
-
-**语法**
-
-````markdown
-```mermaid
-stateDiagram-v2
-    [*] --> 下单成功
-    下单成功 --> 备货
-    备货 --> 出货中
-    state 出货中 <<fork>>
-        出货中 --> 出货失败
-        出货失败 --> [*]
-
-        出货中 --> 出货确认
-        出货确认 --> 出货完毕
-        出货完毕 --> 订单完成
-        订单完成 --> [*]
-```
-````
-
-**效果**
-
-```mermaid
-stateDiagram-v2
-    [*] --> 下单成功
-    下单成功 --> 备货
-    备货 --> 出货中
-    state 出货中 <<fork>>
-        出货中 --> 出货失败
-        出货失败 --> [*]
-
-        出货中 --> 出货确认
-        出货确认 --> 出货完毕
-        出货完毕 --> 订单完成
-        订单完成 --> [*]
-```
-
-对于同步完成的状态转换，可以用 `--` 符号声明并行效果，把互不干扰的两组状态画在同一个复合状态内。
-
-**语法**
-
-````markdown
-```mermaid
-stateDiagram-v2
-    [*] --> 激活状态
-
-    state 激活状态 {
-        [*] --> NumLock关
-        NumLock关 --> NumLock开 : 按下 NumLock 键
-        NumLock开 --> NumLock关 : 按下 NumLock 键
-        --
-        [*] --> CapsLock关
-        CapsLock关 --> CapsLock开 : 按下 CapsLock 键
-        CapsLock开 --> CapsLock关 : 按下 CapsLock 键
-    }
-```
-````
-
-**效果**
-
-```mermaid
-stateDiagram-v2
-    [*] --> 激活状态
-
-    state 激活状态 {
-        [*] --> NumLock关
-        NumLock关 --> NumLock开 : 按下 NumLock 键
-        NumLock开 --> NumLock关 : 按下 NumLock 键
-        --
-        [*] --> CapsLock关
-        CapsLock关 --> CapsLock开 : 按下 CapsLock 键
-        CapsLock开 --> CapsLock关 : 按下 CapsLock 键
-    }
-```
-
-备注分单行与多行两种：单行 `note <left|right> of 状态ID : 备注内容`；多行以 `note <left|right> of 状态ID` 起、`end note` 收尾。
-
-**语法**
-
-````markdown
-```mermaid
-stateDiagram-v2
-    状态1 --> 状态2
-    note left of 状态1 : 左侧描述
-    note right of 状态2
-        右侧描述
-    end note
-```
-````
-
-**效果**
-
-```mermaid
-stateDiagram-v2
-    状态1 --> 状态2
-    note left of 状态1 : 左侧描述
-    note right of 状态2
-        右侧描述
-    end note
-```
-
-#### 4.2.2 流程图 `flowchart` / `graph`
+#### 4.2.1 流程图 `flowchart` / `graph`
 
 官方推荐用 `flowchart` 代替 `graph`，二者关键字等价、`TD` 与 `TB` 同义；`flowchart` 自 v8.4 起承载新形状、ELK、折叠子图等全部新能力。本节保留 `graph` 写法的示例，新写的图建议一律用 `flowchart`。
 
@@ -1743,217 +1546,218 @@ flowchart TB
     title[subgraph]
 ```
 
-#### 4.2.3 思维导图 `mindmap`
+#### 4.2.2 状态图 `stateDiagram-v2`
 
-* 思维导图使用不同的缩进表示父子关系，没有箭头和连线符号
-* 节点可以直接写文本（同时作为 ID 与显示文本），也可以用 `节点ID 左符号 节点显示文本 右符号` 指定形状
-* 节点形状与 4.2.2 节所述的流程图相同
-* 可以用 `::icon(图标代码)` 给节点增加小图片，图标代码使用 [Font Awesome 5](https://fontawesome.com/v5/search?o=r&m=free)
+官方当前推荐 `stateDiagram-v2`；旧 `stateDiagram` 标注为 Older renderer，保留兼容但新特性（复合状态、并发分区、`note`、`classDef`，以及 v12 起的 neo 外观与 ELK 布局）均以 v2 为准。本节示例统一使用 v2。
+
+* 关键字：`stateDiagram-v2`；状态：稳定，v8.13+，适合状态机、生命周期与并发流程
+* 开始节点和结束节点通过 `[*]` 声明
+* 状态描述语法：`state "状态描述性文字" as 状态ID` 或 `状态ID : 状态描述性文字`
+* 状态转换：`状态ID1 --> 状态ID2`；带描述：`状态ID1 --> 状态ID2 : 状态描述性文字`
+* 状态嵌套：用大括号 `{ }` 描述子状态
 
 **语法**
 
 ````markdown
 ```mermaid
-mindmap
-  根((根))
-    起源
-      悠久的历史
-      ::icon(fa fa-book)
-      普及
-        英国流行心理学作家托尼·布赞
-    研究
-      关于有效性和特点
-      关于自动创建
-        使用
-          创作技巧
-          战略规划
-          参数映射
-    工具
-      笔和纸
-      Mermaid绘图
+stateDiagram-v2
+    [*] --> 第一层
+    第一层 --> 第二层
+    第一层 --> 第三层
+
+    state 第一层 {
+        [*] --> 第一层子节点
+        第一层子节点 --> [*]
+    }
+    state 第二层 {
+        [*] --> 第二层子节点
+        第二层子节点 --> [*]
+    }
+    state 第三层 {
+        [*] --> 第三层子节点
+        第三层子节点 --> [*]
+        state 第三层子节点 {
+            [*] --> 第四层子节点
+            第四层子节点 --> [*]
+        }
+    }
 ```
 ````
 
 **效果**
 
 ```mermaid
-mindmap
-  根((根))
-    起源
-      悠久的历史
-      ::icon(fa fa-book)
-      普及
-        英国流行心理学作家托尼·布赞
-    研究
-      关于有效性和特点
-      关于自动创建
-        使用
-          创作技巧
-          战略规划
-          参数映射
-    工具
-      笔和纸
-      Mermaid绘图
+stateDiagram-v2
+    [*] --> 第一层
+    第一层 --> 第二层
+    第一层 --> 第三层
+
+    state 第一层 {
+        [*] --> 第一层子节点
+        第一层子节点 --> [*]
+    }
+    state 第二层 {
+        [*] --> 第二层子节点
+        第二层子节点 --> [*]
+    }
+    state 第三层 {
+        [*] --> 第三层子节点
+        第三层子节点 --> [*]
+        state 第三层子节点 {
+            [*] --> 第四层子节点
+            第四层子节点 --> [*]
+        }
+    }
 ```
 
-#### 4.2.4 Agent 流程图 `agentflow`
-
-* 关键字：`agentflow`；状态：v13 新增
-* 用于描述 AI Agent 的任务编排：一个 `flow` 块代表一个 Agent，块内节点按执行顺序连接，以 `end` 收尾
-* 顶层声明带方向，例如 `agentflow TB`；`flow 名称["显示名"]` 定义 Agent
-* 节点用 `@{ shape: ... }` 指定类型，常用 `input`（输入）、`task`（任务）、`tool`（工具调用）、`decision`（判断）
-* 块内用 `-->` 连接节点，可连续写 `A --> B --> C`
-* 该图类型随 v13 引入，旧版本 Mermaid 不支持
+使用 `<<fork>>` 描述分支，使用 `<<join>>` 描述聚合。
 
 **语法**
 
 ````markdown
 ```mermaid
-agentflow TB
-  flow reviewer["Review Agent"]
-    changes["Gather changes"]@{ shape: input }
-    analyse["Analyse diff"]@{ shape: task }
-    lint["run_linter"]@{ shape: tool }
-    ok["Clean?"]@{ shape: decision }
+stateDiagram-v2
+    state 分支 <<fork>>
+        分支 --> 分支2
+        分支 --> 分支3
 
-    changes --> analyse --> lint --> ok
-  end
+    state 合并 <<join>>
+        分支2 --> 合并
+        分支3 --> 合并
+
+    [*] --> 分支
+    合并 --> 状态4
+    状态4 --> [*]
 ```
 ````
 
 **效果**
 
 ```mermaid
-agentflow TB
-  flow reviewer["Review Agent"]
-    changes["Gather changes"]@{ shape: input }
-    analyse["Analyse diff"]@{ shape: task }
-    lint["run_linter"]@{ shape: tool }
-    ok["Clean?"]@{ shape: decision }
+stateDiagram-v2
+    state 分支 <<fork>>
+        分支 --> 分支2
+        分支 --> 分支3
 
-    changes --> analyse --> lint --> ok
-  end
+    state 合并 <<join>>
+        分支2 --> 合并
+        分支3 --> 合并
+
+    [*] --> 分支
+    合并 --> 状态4
+    状态4 --> [*]
 ```
 
-#### 4.2.5 铁路语法图 `railroad-ebnf-beta`
-
-* 关键字：`railroad-ebnf-beta`；状态：新
-* 用 EBNF 规则描述形式语法，渲染成铁路图（语法图）
-* 每条规则写成 `名称 = 表达式 ;`，以分号结束
-* `|` 表示选择分支，双引号内是终结符，方括号与花括号可表示可选与重复
-* `title "标题"` 给图加标题；关键字带 `-ebnf-beta` 后缀，不能省略
-* 适合写协议格式、命令行参数、语言文法
+下图把订单履约过程写成状态机，演示分支与终态的组合。
 
 **语法**
 
 ````markdown
 ```mermaid
-railroad-ebnf-beta
-title "Digit Definition"
+stateDiagram-v2
+    [*] --> 下单成功
+    下单成功 --> 备货
+    备货 --> 出货中
+    state 出货中 <<fork>>
+        出货中 --> 出货失败
+        出货失败 --> [*]
 
-digit = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" ;
+        出货中 --> 出货确认
+        出货确认 --> 出货完毕
+        出货完毕 --> 订单完成
+        订单完成 --> [*]
 ```
 ````
 
 **效果**
 
 ```mermaid
-railroad-ebnf-beta
-title "Digit Definition"
+stateDiagram-v2
+    [*] --> 下单成功
+    下单成功 --> 备货
+    备货 --> 出货中
+    state 出货中 <<fork>>
+        出货中 --> 出货失败
+        出货失败 --> [*]
 
-digit = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" ;
+        出货中 --> 出货确认
+        出货确认 --> 出货完毕
+        出货完毕 --> 订单完成
+        订单完成 --> [*]
 ```
 
-#### 4.2.6 目录树 `treeView-beta`
-
-* 关键字：`treeView-beta`；状态：新
-* 直接用 Unicode 树形字符（`├──`、`└──`、`│`）描述文件与目录结构，所见即所得
-* 每行一个节点，靠缩进与连接符表达层级，末尾 `/` 表示目录
-* 配合图标插件可为节点附加文件类型图标
-* 适合在文档中展示工程目录、包结构，比代码块里的 ASCII 树更美观
-* 关键字带 `-beta` 后缀
+对于同步完成的状态转换，可以用 `--` 符号声明并行效果，把互不干扰的两组状态画在同一个复合状态内。
 
 **语法**
 
 ````markdown
 ```mermaid
-treeView-beta
-├── src/
-│   ├── index.ts
-│   └── utils.ts
-├── package.json
-└── README.md
+stateDiagram-v2
+    [*] --> 激活状态
+
+    state 激活状态 {
+        [*] --> NumLock关
+        NumLock关 --> NumLock开 : 按下 NumLock 键
+        NumLock开 --> NumLock关 : 按下 NumLock 键
+        --
+        [*] --> CapsLock关
+        CapsLock关 --> CapsLock开 : 按下 CapsLock 键
+        CapsLock开 --> CapsLock关 : 按下 CapsLock 键
+    }
 ```
 ````
 
 **效果**
 
 ```mermaid
-treeView-beta
-├── src/
-│   ├── index.ts
-│   └── utils.ts
-├── package.json
-└── README.md
+stateDiagram-v2
+    [*] --> 激活状态
+
+    state 激活状态 {
+        [*] --> NumLock关
+        NumLock关 --> NumLock开 : 按下 NumLock 键
+        NumLock开 --> NumLock关 : 按下 NumLock 键
+        --
+        [*] --> CapsLock关
+        CapsLock关 --> CapsLock开 : 按下 CapsLock 键
+        CapsLock开 --> CapsLock关 : 按下 CapsLock 键
+    }
 ```
 
-#### 4.2.7 方块图 `block / block-beta`
-
-* 关键字：`block / block-beta`；状态：beta，v11.0
-* 与自动排版的图不同，方块图由作者手动指定网格：`columns N` 定义列数
-* 节点按书写顺序逐个填入网格；`space` 占一个空位
-* `block:ID ... end` 定义可整体参与连线的块组，`blockArrowId<["标签"]>(down)` 画方向箭头
-* 支持 `-->` 连线和 `style 节点ID` 样式
-* 适合画版面示意、模块占位图；`block` 与早期 `block-beta` 等价
+备注分单行与多行两种：单行 `note <left|right> of 状态ID : 备注内容`；多行以 `note <left|right> of 状态ID` 起、`end note` 收尾。
 
 **语法**
 
 ````markdown
 ```mermaid
-block
-columns 1
-  db(("DB"))
-  blockArrowId6<["&nbsp;&nbsp;&nbsp;"]>(down)
-  block:ID
-    A
-    B["A wide one in the middle"]
-    C
-  end
-  space
-  D
-  ID --> D
-  C --> D
-  style B fill:#969,stroke:#333,stroke-width:4px
+stateDiagram-v2
+    状态1 --> 状态2
+    note left of 状态1 : 左侧描述
+    note right of 状态2
+        右侧描述
+    end note
 ```
 ````
 
 **效果**
 
 ```mermaid
-block
-columns 1
-  db(("DB"))
-  blockArrowId6<["&nbsp;&nbsp;&nbsp;"]>(down)
-  block:ID
-    A
-    B["A wide one in the middle"]
-    C
-  end
-  space
-  D
-  ID --> D
-  C --> D
-  style B fill:#969,stroke:#333,stroke-width:4px
+stateDiagram-v2
+    状态1 --> 状态2
+    note left of 状态1 : 左侧描述
+    note right of 状态2
+        右侧描述
+    end note
 ```
 
-#### 4.2.8 泳道图 `swimlane-beta / flowchart 子图`
+#### 4.2.3 泳道图 `swimlane-beta / flowchart 子图`
 
 * 关键字：`swimlane-beta / flowchart 子图`；状态：实验性
 * 用于把跨角色、跨团队的流程按责任方分栏展示
 * 官方目前主要用 `flowchart` 的 `subgraph` 实现：每个 `subgraph` 是一条泳道，泳道之间用普通连线衔接
 * `swimlane-beta` 是实验性关键字，支持度取决于宿主版本
 * 泳道内可继续使用节点形状、条件分支与样式
-* 若宿主不支持，退回 [4.1.3 官方图类型完整清单-兼容性兜底](#413-官方图类型完整清单)
+* 若宿主不支持，退回 [4.1.3 兼容性与渲染兜底](#413-官方图类型完整清单)
 
 **语法**
 
@@ -1983,7 +1787,48 @@ flowchart LR
     A2 --> B1
 ```
 
+#### 4.2.4 Agent 流程图 `agentflow`
+
+* 关键字：`agentflow`；状态：实验性，`mermaid-v12.4.1` 实测可用
+* 用于描述 AI Agent 的任务编排：一个 `flow` 块代表一个 Agent，块内节点按执行顺序连接，以 `end` 收尾
+* 顶层声明带方向，例如 `agentflow TB`；`flow 名称["显示名"]` 定义 Agent
+* 节点用 `@{ shape: ... }` 指定类型，常用 `input`（输入）、`task`（任务）、`tool`（工具调用）、`decision`（判断）
+* 块内用 `-->` 连接节点，可连续写 `A --> B --> C`
+* 该图类型较新，旧捆绑的 Mermaid 版本不支持
+
+**语法**
+
+````markdown
+```mermaid
+agentflow TB
+  flow reviewer["Review Agent"]
+    changes["Gather changes"]@{ shape: input }
+    analyse["Analyse diff"]@{ shape: task }
+    lint["run_linter"]@{ shape: tool }
+    ok["Clean?"]@{ shape: decision }
+
+    changes --> analyse --> lint --> ok
+  end
+```
+````
+
+**效果**
+
+```mermaid
+agentflow TB
+  flow reviewer["Review Agent"]
+    changes["Gather changes"]@{ shape: input }
+    analyse["Analyse diff"]@{ shape: task }
+    lint["run_linter"]@{ shape: tool }
+    ok["Clean?"]@{ shape: decision }
+
+    changes --> analyse --> lint --> ok
+  end
+```
+
 ### 4.3 结构与交互图
+
+描述系统由哪些元素组成、元素之间如何关联与按时间顺序交互。
 
 #### 4.3.1 时序图 `sequenceDiagram`
 
@@ -2257,7 +2102,163 @@ erDiagram
     }
 ```
 
-#### 4.3.4 需求图 `requirementDiagram`
+#### 4.3.4 C4 架构图 `C4Context 等`
+
+* 关键字：`C4Context 等`；状态：实验起于 v8.2
+* C4 是一套软件架构表达方法，五个关键字对应五个层次：`C4Context`（上下文）、`C4Container`（容器）、`C4Component`（组件）、`C4Dynamic`（动态）、`C4Deployment`（部署）
+* 元素用 `Person(别名, "标签", "描述")`、`System(...)`、`System_Ext(...)`、`SystemDb(...)` 声明
+* 边界用 `Enterprise_Boundary(别名, "标签") { ... }`、`System_Boundary(...) { ... }` 嵌套
+* 关系用 `Rel(来源, 目标, "说明", "技术")`；`UpdateRelStyle` 可调整线条样式
+* `title` 写标题，`UpdateLayoutConfig` 调整列数；大括号必须成对
+
+**语法**
+
+````markdown
+```mermaid
+C4Context
+    title System Context
+    Person(customer, "Banking Customer")
+    System(banking, "Internet Banking System")
+    System_Ext(email, "E-mail system")
+    Rel(customer, banking, "Uses")
+    Rel(banking, email, "Sends e-mail")
+```
+````
+
+**效果**
+
+```mermaid
+C4Context
+    title System Context
+    Person(customer, "Banking Customer")
+    System(banking, "Internet Banking System")
+    System_Ext(email, "E-mail system")
+    Rel(customer, banking, "Uses")
+    Rel(banking, email, "Sends e-mail")
+```
+
+#### 4.3.5 架构图 `architecture-beta`
+
+* 关键字：`architecture-beta`；状态：v11.1
+* 带图标的部署结构图，内置 cloud、server、database、disk、internet 等图标
+* `group 组名(图标)[标题]` 定义分组，`service 服务名(图标)[标题] in 组名` 定义服务
+* 连线用 `服务1:L -- R:服务2` 指定端口（L/R/T/B 分别代表左右上下），也可写 `服务1 -- 服务2` 由布局自动选边
+* `junction` 可定义汇合点；组与组之间也能连线
+* 适合画云上部署拓扑；图标依赖宿主图标包
+
+**语法**
+
+````markdown
+```mermaid
+architecture-beta
+    group api(cloud)[API]
+
+    service db(database)[Database] in api
+    service disk1(disk)[Storage] in api
+    service disk2(disk)[Storage] in api
+    service server(server)[Server] in api
+
+    db:L -- R:server
+    disk1:T -- B:server
+    disk2:T -- B:db
+```
+````
+
+**效果**
+
+```mermaid
+architecture-beta
+    group api(cloud)[API]
+
+    service db(database)[Database] in api
+    service disk1(disk)[Storage] in api
+    service disk2(disk)[Storage] in api
+    service server(server)[Server] in api
+
+    db:L -- R:server
+    disk1:T -- B:server
+    disk2:T -- B:db
+```
+
+#### 4.3.6 用例图 `usecase-beta`
+
+* 关键字：`usecase-beta`；状态：实验性，`mermaid-v12.4.1` 实测可用
+* `actor 名称("显示名")` 定义参与者，`systemBoundary "标题" ... end` 定义系统边界
+* 边界内用 `用例名("显示名")` 声明用例
+* `actor --> 用例` 表示参与者与用例的关联，可加标签
+* `direction LR` / `direction TB` 控制排布方向
+* 适合表达系统功能范围与外部角色；旧捆绑的 Mermaid 版本不支持
+
+**语法**
+
+````markdown
+```mermaid
+usecase-beta
+direction LR
+actor Customer("Customer")
+systemBoundary "Order system"
+  Checkout("Place order")
+end
+Customer --> Checkout
+```
+````
+
+**效果**
+
+```mermaid
+usecase-beta
+direction LR
+actor Customer("Customer")
+systemBoundary "Order system"
+  Checkout("Place order")
+end
+Customer --> Checkout
+```
+
+#### 4.3.7 ZenUML `zenuml`
+
+* 关键字：`zenuml`；状态：实验性，`mermaid-v12.4.1` 实测可用
+* 与 `sequenceDiagram` 是两套语法：异步消息写 `A->B: 消息文本`，同步调用写 `A.method()` 并用 `{}` 包裹调用体
+* 参与者随消息隐式声明，也可用 `A as Alice` 定义别名，或用 `@Actor` / `@Database` 等注解改变外观
+* `if(条件) { ... } else { ... }` 表达分支，`while(条件) { ... }`、`opt { ... }`、`par { ... }` 表达循环、可选与并行
+* `// 注释` 写在消息上方，支持 Markdown；同步调用的返回值用 `return 值`，异步回复可用 `@return A->B: 结果`
+* `title` 设置标题；适合用接近代码的写法描述对象间调用顺序，旧捆绑版本不支持
+
+**语法**
+
+````markdown
+```mermaid
+zenuml
+    title Order lookup
+    // 注释渲染在消息上方，支持 Markdown
+    Alice->OrderService.getOrder() {
+        OrderService->Repository: findById
+        if(found) {
+            return order
+        } else {
+            return empty
+        }
+    }
+```
+````
+
+**效果**
+
+```mermaid
+zenuml
+    title Order lookup
+    // 注释渲染在消息上方，支持 Markdown
+    Alice->OrderService.getOrder() {
+        OrderService->Repository: findById
+        if(found) {
+            return order
+        } else {
+            return empty
+        }
+    }
+```
+
+#### 4.3.8 需求图 `requirementDiagram`
 
 * 关键字：`requirementDiagram`；状态：稳定，v9.3
 * 源自 SysML，用于需求跟踪与验证关系
@@ -2306,85 +2307,7 @@ erDiagram
     test_entity - satisfies -> test_req
 ```
 
-#### 4.3.5 C4 架构图 `C4Context 等`
-
-* 关键字：`C4Context 等`；状态：实验起于 v8.2
-* C4 是一套软件架构表达方法，五个关键字对应五个层次：`C4Context`（上下文）、`C4Container`（容器）、`C4Component`（组件）、`C4Dynamic`（动态）、`C4Deployment`（部署）
-* 元素用 `Person(别名, "标签", "描述")`、`System(...)`、`System_Ext(...)`、`SystemDb(...)` 声明
-* 边界用 `Enterprise_Boundary(别名, "标签") { ... }`、`System_Boundary(...) { ... }` 嵌套
-* 关系用 `Rel(来源, 目标, "说明", "技术")`；`UpdateRelStyle` 可调整线条样式
-* `title` 写标题，`UpdateLayoutConfig` 调整列数；大括号必须成对
-
-**语法**
-
-````markdown
-```mermaid
-C4Context
-    title System Context
-    Person(customer, "Banking Customer")
-    System(banking, "Internet Banking System")
-    System_Ext(email, "E-mail system")
-    Rel(customer, banking, "Uses")
-    Rel(banking, email, "Sends e-mail")
-```
-````
-
-**效果**
-
-```mermaid
-C4Context
-    title System Context
-    Person(customer, "Banking Customer")
-    System(banking, "Internet Banking System")
-    System_Ext(email, "E-mail system")
-    Rel(customer, banking, "Uses")
-    Rel(banking, email, "Sends e-mail")
-```
-
-#### 4.3.6 架构图 `architecture-beta`
-
-* 关键字：`architecture-beta`；状态：v11.1
-* 带图标的部署结构图，内置 cloud、server、database、disk、internet 等图标
-* `group 组名(图标)[标题]` 定义分组，`service 服务名(图标)[标题] in 组名` 定义服务
-* 连线用 `服务1:L -- R:服务2` 指定端口（L/R/T/B 分别代表左右上下），也可写 `服务1 -- 服务2` 由布局自动选边
-* `junction` 可定义汇合点；组与组之间也能连线
-* 适合画云上部署拓扑；图标依赖宿主图标包
-
-**语法**
-
-````markdown
-```mermaid
-architecture-beta
-    group api(cloud)[API]
-
-    service db(database)[Database] in api
-    service disk1(disk)[Storage] in api
-    service disk2(disk)[Storage] in api
-    service server(server)[Server] in api
-
-    db:L -- R:server
-    disk1:T -- B:server
-    disk2:T -- B:db
-```
-````
-
-**效果**
-
-```mermaid
-architecture-beta
-    group api(cloud)[API]
-
-    service db(database)[Database] in api
-    service disk1(disk)[Storage] in api
-    service disk2(disk)[Storage] in api
-    service server(server)[Server] in api
-
-    db:L -- R:server
-    disk1:T -- B:server
-    disk2:T -- B:db
-```
-
-#### 4.3.7 数据包图 `packet / packet-beta`
+#### 4.3.9 数据包图 `packet / packet-beta`
 
 * 关键字：`packet / packet-beta`；状态：v11.0
 * 用于描述二进制协议报文的位域划分
@@ -2415,47 +2338,185 @@ packet-beta
     32-63: "Sequence Number"
 ```
 
-#### 4.3.8 用例图 `usecase-beta`
+### 4.4 层级与布局图
 
-* 关键字：`usecase-beta`；状态：v13 新增
-* `actor 名称("显示名")` 定义参与者，`systemBoundary "标题" ... end` 定义系统边界
-* 边界内用 `用例名("显示名")` 声明用例
-* `actor --> 用例` 表示参与者与用例的关联，可加标签
-* `direction LR` / `direction TB` 控制排布方向
-* 适合表达系统功能范围与外部角色；v13 新增，旧版本不支持
+靠缩进或网格表达层级、目录与版面，不需要箭头与关系连线。
+
+#### 4.4.1 思维导图 `mindmap`
+
+* 关键字：`mindmap`；状态：稳定，v9.1
+* 根节点写在最前，其后各行靠缩进逐层展开，适合头脑风暴与知识梳理
+* 思维导图使用不同的缩进表示父子关系，没有箭头和连线符号
+* 节点可以直接写文本（同时作为 ID 与显示文本），也可以用 `节点ID 左符号 节点显示文本 右符号` 指定形状
+* 节点形状与 4.2.1 节所述的流程图相同
+* 可以用 `::icon(图标代码)` 给节点增加小图片，图标代码使用 [Font Awesome 5](https://fontawesome.com/v5/search?o=r&m=free)
 
 **语法**
 
 ````markdown
 ```mermaid
-usecase-beta
-direction LR
-actor Customer("Customer")
-systemBoundary "Order system"
-  Checkout("Place order")
-end
-Customer --> Checkout
+mindmap
+  根((根))
+    起源
+      悠久的历史
+      ::icon(fa fa-book)
+      普及
+        英国流行心理学作家托尼·布赞
+    研究
+      关于有效性和特点
+      关于自动创建
+        使用
+          创作技巧
+          战略规划
+          参数映射
+    工具
+      笔和纸
+      Mermaid绘图
 ```
 ````
 
 **效果**
 
 ```mermaid
-usecase-beta
-direction LR
-actor Customer("Customer")
-systemBoundary "Order system"
-  Checkout("Place order")
-end
-Customer --> Checkout
+mindmap
+  根((根))
+    起源
+      悠久的历史
+      ::icon(fa fa-book)
+      普及
+        英国流行心理学作家托尼·布赞
+    研究
+      关于有效性和特点
+      关于自动创建
+        使用
+          创作技巧
+          战略规划
+          参数映射
+    工具
+      笔和纸
+      Mermaid绘图
 ```
 
-### 4.4 项目与流程管理图
+#### 4.4.2 目录树 `treeView-beta`
 
-#### 4.4.1 甘特图 `gantt`
+* 关键字：`treeView-beta`；状态：新
+* 直接用 Unicode 树形字符（`├──`、`└──`、`│`）描述文件与目录结构，所见即所得
+* 每行一个节点，靠缩进与连接符表达层级，末尾 `/` 表示目录
+* 配合图标插件可为节点附加文件类型图标
+* 适合在文档中展示工程目录、包结构，比代码块里的 ASCII 树更美观
+* 关键字带 `-beta` 后缀
+
+**语法**
+
+````markdown
+```mermaid
+treeView-beta
+├── src/
+│   ├── index.ts
+│   └── utils.ts
+├── package.json
+└── README.md
+```
+````
+
+**效果**
+
+```mermaid
+treeView-beta
+├── src/
+│   ├── index.ts
+│   └── utils.ts
+├── package.json
+└── README.md
+```
+
+#### 4.4.3 方块图 `block / block-beta`
+
+* 关键字：`block / block-beta`；状态：beta，v11.0
+* 与自动排版的图不同，方块图由作者手动指定网格：`columns N` 定义列数
+* 节点按书写顺序逐个填入网格；`space` 占一个空位
+* `block:ID ... end` 定义可整体参与连线的块组，`blockArrowId<["标签"]>(down)` 画方向箭头
+* 支持 `-->` 连线和 `style 节点ID` 样式
+* 适合画版面示意、模块占位图；`block` 与早期 `block-beta` 等价
+
+**语法**
+
+````markdown
+```mermaid
+block
+columns 1
+  db(("DB"))
+  blockArrowId6<["&nbsp;&nbsp;&nbsp;"]>(down)
+  block:ID
+    A
+    B["A wide one in the middle"]
+    C
+  end
+  space
+  D
+  ID --> D
+  C --> D
+  style B fill:#969,stroke:#333,stroke-width:4px
+```
+````
+
+**效果**
+
+```mermaid
+block
+columns 1
+  db(("DB"))
+  blockArrowId6<["&nbsp;&nbsp;&nbsp;"]>(down)
+  block:ID
+    A
+    B["A wide one in the middle"]
+    C
+  end
+  space
+  D
+  ID --> D
+  C --> D
+  style B fill:#969,stroke:#333,stroke-width:4px
+```
+
+#### 4.4.4 铁路语法图 `railroad-ebnf-beta`
+
+* 关键字：`railroad-ebnf-beta`；状态：新
+* 用 EBNF 规则描述形式语法，渲染成铁路图（语法图）
+* 每条规则写成 `名称 = 表达式 ;`，以分号结束
+* `|` 表示选择分支，双引号内是终结符，方括号与花括号可表示可选与重复
+* `title "标题"` 给图加标题；关键字带 `-ebnf-beta` 后缀，不能省略
+* 适合写协议格式、命令行参数、语言文法
+
+**语法**
+
+````markdown
+```mermaid
+railroad-ebnf-beta
+title "Digit Definition"
+
+digit = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" ;
+```
+````
+
+**效果**
+
+```mermaid
+railroad-ebnf-beta
+title "Digit Definition"
+
+digit = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" ;
+```
+
+### 4.5 项目、流程与分析图
+
+围绕时间、排期、体验与决策框架组织内容，适合项目管理与复盘分析。
+
+#### 4.5.1 甘特图 `gantt`
 
 基本的甘特图由标题 `title`、日期格式约定 `dateFormat`、分组及任务 `section` 三部分组成。一张图表可以包含多个分组，一个分组内可以定义多个任务。
 
+* 关键字：`gantt`；状态：稳定，v8，适合项目排期、里程碑与依赖跟踪
 * 任务定义格式：`<任务名> : [任务状态], [任务ID], [前置任务], <周期>`，其中任务名和周期是必要项
 * 任务状态：`done` 已完成、`active` 正在进行、`crit` 关键任务；默认未开始；默认前置任务为上一个任务，可用 `after task` 指定
 * 时间单位支持 `d`（天）、`h`（小时）、`y`（年）；`excludes weekends` 排除周末，`axisFormat %b %d` 设置坐标轴格式
@@ -2527,7 +2588,7 @@ gantt
     其他任务3            :48h
 ```
 
-#### 4.4.2 时间线 `timeline`
+#### 4.5.2 时间线 `timeline`
 
 * 关键字：`timeline`；状态：稳定，v10.2
 * 按时间顺序罗列事件，比甘特图更轻，只管先后不管排期
@@ -2562,7 +2623,7 @@ timeline
     2006 : Twitter
 ```
 
-#### 4.4.3 Git 图 `gitGraph`
+#### 4.5.3 Git 图 `gitGraph`
 
 * 关键字：`gitGraph`；状态：稳定，v9.4
 * 用 `commit` 生成提交，可带 `id: "标识"`、`tag: "版本"`、`type: HIGHLIGHT | REVERSE | NORMAL`
@@ -2610,7 +2671,7 @@ gitGraph
    commit
 ```
 
-#### 4.4.4 看板图 `kanban`
+#### 4.5.4 看板图 `kanban`
 
 * 关键字：`kanban`；状态：新
 * 靠缩进表达列与卡片：顶格 `列ID[列标题]`，缩进一级 `卡片ID[卡片文本]`
@@ -2637,7 +2698,7 @@ kanban
     task1[Task Description]
 ```
 
-#### 4.4.5 用户旅程图 `journey`
+#### 4.5.5 用户旅程图 `journey`
 
 * 关键字：`journey`；状态：稳定，v9
 * 描述用户完成一件事的各个触点及满意度
@@ -2676,7 +2737,38 @@ journey
       坐下: 5: 我
 ```
 
-#### 4.4.6 鱼骨图 `ishikawa-beta`
+#### 4.5.6 事件建模图 `eventmodeling`
+
+* 关键字：`eventmodeling`；状态：新
+* 用于事件驱动架构，描述 UI、命令、事件与读模型之间的流转
+* 每行 `tf <序号> <类型> <名称>` 定义一个时间框元素，类型常用 `ui`、`cmd`、`evt`、`rm`（读模型）
+* 序号决定横向排列顺序，可续写 `tf` 行扩展流程
+* 适合 CQRS / Event Sourcing 系统设计
+* 属较新的图类型，部分渲染器对中文标签支持有限
+
+**语法**
+
+````markdown
+```mermaid
+eventmodeling
+
+tf 01 ui CartUI
+tf 02 cmd AddItem
+tf 03 evt ItemAdded
+```
+````
+
+**效果**
+
+```mermaid
+eventmodeling
+
+tf 01 ui CartUI
+tf 02 cmd AddItem
+tf 03 evt ItemAdded
+```
+
+#### 4.5.7 鱼骨图 `ishikawa-beta`
 
 * 关键字：`ishikawa-beta`；状态：新
 * 又称石川图、因果图，用于从结果反推成因
@@ -2737,38 +2829,7 @@ ishikawa-beta
         Too dark
 ```
 
-#### 4.4.7 事件建模图 `eventmodeling`
-
-* 关键字：`eventmodeling`；状态：新
-* 用于事件驱动架构，描述 UI、命令、事件与读模型之间的流转
-* 每行 `tf <序号> <类型> <名称>` 定义一个时间框元素，类型常用 `ui`、`cmd`、`evt`、`rm`（读模型）
-* 序号决定横向排列顺序，可续写 `tf` 行扩展流程
-* 适合 CQRS / Event Sourcing 系统设计
-* 属较新的图类型，部分渲染器对中文标签支持有限
-
-**语法**
-
-````markdown
-```mermaid
-eventmodeling
-
-tf 01 ui CartUI
-tf 02 cmd AddItem
-tf 03 evt ItemAdded
-```
-````
-
-**效果**
-
-```mermaid
-eventmodeling
-
-tf 01 ui CartUI
-tf 02 cmd AddItem
-tf 03 evt ItemAdded
-```
-
-#### 4.4.8 Wardley 地图 `wardley-beta`
+#### 4.5.8 Wardley 地图 `wardley-beta`
 
 * 关键字：`wardley-beta`；状态：新
 * 横轴是演化程度（从全新到商品化），纵轴是与用户的距离（价值链可见性）
@@ -2829,7 +2890,7 @@ evolve Power 0.89
 note "Standardising power allows Kettles to evolve faster" [0.30, 0.49]
 ```
 
-#### 4.4.9 Cynefin 图 `cynefin-beta`
+#### 4.5.9 Cynefin 图 `cynefin-beta`
 
 * 关键字：`cynefin-beta`；状态：新
 * 按 Cynefin 框架把问题分入五个域：`clear`（清晰）、`complicated`（繁杂）、`complex`（复杂）、`chaotic`（混乱）、`confusion`（困惑）
@@ -2889,11 +2950,19 @@ cynefin-beta
     "Unknown failure mode"
 ```
 
-### 4.5 数据图表
+### 4.6 数据图表
 
-#### 4.5.1 饼图 `pie`
+把数值直接写进图里，由渲染器计算占比、坐标、面积或流量带宽。
+
+#### 4.6.1 饼图 `pie`
 
 饼图包含标题、内容名称和内容权重三个元素；内容权重会在渲染时自动转换为百分比并显示在饼图上。`pie showData` 可直接显示数值。
+
+* 关键字：`pie`；状态：稳定，v8
+* 首行 `pie` 或 `pie showData` 声明图类型，`title 标题` 单独一行写标题
+* 每行写 `"标签" : 数值`，标签用双引号可含空格与中文，数值必须是正数
+* 各扇区占比由渲染器按数值之和自动换算，无需自行写百分比
+* 适合表达组成占比、份额分布；不支持多组数据叠加，多组对比请用 `xychart-beta`
 
 **语法**
 
@@ -2915,7 +2984,39 @@ pie title 宠物的选择
     "其它" : 100
 ```
 
-#### 4.5.2 象限图 `quadrantChart`
+#### 4.6.2 XY 图 `xychart-beta`
+
+* 关键字：`xychart-beta`；状态：实验性，`mermaid-v12.4.1` 实测可用
+* `title` 设置标题；`x-axis [类目1, 类目2, ...]` 定义类目轴，也可写 `x-axis "名称" 起始 --> 结束` 定义数值轴
+* `y-axis "名称" 最小值 --> 最大值` 定义数值轴及范围，省略范围时由数据自动推断
+* `bar [值列表]` 画柱状系列，`line [值列表]` 画折线系列，两者可叠加；系列值个数应与类目个数一致
+* `xychart-beta horizontal` 把柱形图改为横向；适合趋势对比与多系列对照
+
+**语法**
+
+````markdown
+```mermaid
+xychart-beta
+    title "Monthly visitors"
+    x-axis [Jan, Feb, Mar, Apr, May, Jun]
+    y-axis "Visitors" 0 --> 5000
+    bar [1200, 1800, 2600, 2400, 3900, 4600]
+    line [1200, 1800, 2600, 2400, 3900, 4600]
+```
+````
+
+**效果**
+
+```mermaid
+xychart-beta
+    title "Monthly visitors"
+    x-axis [Jan, Feb, Mar, Apr, May, Jun]
+    y-axis "Visitors" 0 --> 5000
+    bar [1200, 1800, 2600, 2400, 3900, 4600]
+    line [1200, 1800, 2600, 2400, 3900, 4600]
+```
+
+#### 4.6.3 象限图 `quadrantChart`
 
 * 关键字：`quadrantChart`；状态：稳定，v10
 * `x-axis 左 --> 右` 与 `y-axis 下 --> 上` 定义两个维度
@@ -2964,7 +3065,7 @@ quadrantChart
     Campaign F: [0.35, 0.78]
 ```
 
-#### 4.5.3 雷达图 `radar-beta`
+#### 4.6.4 雷达图 `radar-beta`
 
 * 关键字：`radar-beta`；状态：v11.6
 * `axis 别名["标签"]` 定义维度，多个维度可写在一行并用逗号分隔
@@ -3007,7 +3108,7 @@ radar-beta
   min 0
 ```
 
-#### 4.5.4 矩形树图 `treemap-beta`
+#### 4.6.5 矩形树图 `treemap-beta`
 
 * 关键字：`treemap-beta`；状态：v11.7
 * 靠缩进表达层级，面积表示占比，同时表达「谁属于谁」与「各占多大」
@@ -3042,7 +3143,7 @@ treemap-beta
     "Item B2": 25
 ```
 
-#### 4.5.5 韦恩图 `venn-beta`
+#### 4.6.6 韦恩图 `venn-beta`
 
 * 关键字：`venn-beta`；状态：新
 * `set 名称` 定义一个集合（圆）
@@ -3079,6 +3180,34 @@ venn-beta
   union Feasible,Viable["Sustainable"]
   union Desirable,Viable["Marketable"]
   union Desirable,Feasible,Viable["Ship it"]
+```
+
+#### 4.6.7 桑基图 `sankey-beta`
+
+* 关键字：`sankey-beta`；状态：实验性，`mermaid-v12.4.1` 实测可用
+* 采用 CSV 三列写法 `源,目标,数值`，每行一条流量，数值决定分流带宽
+* 字段内含逗号时用双引号包裹，例如 `"Heating, lighting"`；空行可分组，无需逗号
+* 同名节点自动合并，适合表达流量守恒与分流（能源、预算、渠道转化）
+* 可用 YAML front matter 的 `config: sankey:` 段调整节点对齐、间距与配色
+
+**语法**
+
+````markdown
+```mermaid
+sankey-beta
+Electricity grid,Over generation / exports,104.453
+Electricity grid,Heating and cooling - homes,113.726
+Electricity grid,H2 conversion,27.14
+```
+````
+
+**效果**
+
+```mermaid
+sankey-beta
+Electricity grid,Over generation / exports,104.453
+Electricity grid,Heating and cooling - homes,113.726
+Electricity grid,H2 conversion,27.14
 ```
 
 ## 5. 数学公式
@@ -4254,7 +4383,14 @@ export_on_save:
 
 #### 8.7.7 crossnote 导出脚本
 
-`crossnote` 是 VS Code 插件 MPE 的核心，可以用脚本自动生成 HTML / PDF / EPUB 等文件。文件顶部加上下面代码，PDF 可生成书签（注意缩进）：
+`crossnote` 是 VS Code 插件 MPE 的核心，可以用脚本自动生成 HTML / PDF / EPUB 等文件。
+
+* 某些 `crossnote` / `MPE` 版本可能有某些问题
+    * `crossnote-v0.9.40` / `MPE-v0.8.40` 导出的 chrome PDF 中没有渲染 mermaid 图
+    * `crossnote-v0.9.47` / `MPE-v0.8.42` 没有渲染 KaTeX 行内公式
+* `crossnote-v0.9.51` / `MPE-v0.8.44` 上面两个问题都已经修复
+
+文件顶部加上下面代码，PDF 可生成书签（注意缩进）：
 
 **语法**
 
@@ -4269,23 +4405,20 @@ puppeteer:
 
 经 crossnote 导出的这篇 PDF 带书签大纲，可按标题跳转；只对写有该 front matter 的文档生效。
 
-也可以修改 crossnote 模块源码全局设置生成的 PDF 带书签：
+* 也可以修改 crossnote 模块源码全局设置生成的 PDF 带书签：
+    * 路径参考
+        * VS Code 的 Markdown 插件：`C:\Users\<用户>\.vscode\extensions\shd101wyy.markdown-preview-enhanced-0.8.42\out\native\extension.js`
+        * Linux NPM crossnote 模块：`~/node_modules/crossnote/out/esm/index.mjs`
+    * 修改方法：搜索 `printBackground:this.notebook.config.printBackground,` ，在后面加上 `outline:true,`
+    * 例如 Linux 上使用 sed 命令修改：
+        ```bash
+        cd ~/node_modules/crossnote
+        sed -i 's/printBackground:this\.notebook\.config\.printBackground,\.\.\.le||re||{},path:N/printBackground:this.notebook.config.printBackground,outline:true,...le||re||{},path:N/' out/esm/index.mjs
+        ```
+    * 把 `index.mjs` 的 PDF 配置注入 `outline:true`，此后所有经该模块导出的 PDF 都带书签；升级 crossnote 后需重新执行。
+    * crossnote 官方已合并本工程提交的支持，见 [issue-681](https://github.com/shd101wyy/crossnote/issues/681)。
 
-* 路径参考
-    * VS Code 的 Markdown 插件：`C:\Users\<用户>\.vscode\extensions\shd101wyy.markdown-preview-enhanced-0.8.42\out\native\extension.js`
-    * Linux NPM crossnote 模块：`~/node_modules/crossnote/out/esm/index.mjs`
-* 修改方法：搜索 `printBackground:this.notebook.config.printBackground,` ，在后面加上 `outline:true,`
-* 例如 Linux 上使用 sed 命令修改：
-    ```bash
-    cd ~/node_modules/crossnote
-    sed -i 's/printBackground:this\.notebook\.config\.printBackground,\.\.\.le||re||{},path:N/printBackground:this.notebook.config.printBackground,outline:true,...le||re||{},path:N/' out/esm/index.mjs
-    ```
-* 当前最新版本的 `crossnote-v0.9.47` / `MPE-v0.8.42` 没有渲染行内公式，降级到 `crossnote-v0.9.40` / `MPE-v0.8.40` 正常
-* 把 `index.mjs` 的 PDF 配置注入 `outline:true`，此后所有经该模块导出的 PDF 都带书签；升级 crossnote 后需重新执行。
-* crossnote 官方已合并本工程提交的支持，见 [issue-681](https://github.com/shd101wyy/crossnote/issues/681)。
-
-文件太大可能导致渲染超时，此时需要去掉 `puppeteerWaitForTimeout` 上的注释并修改为合适的值。
-
+* 文件太大可能导致渲染超时，此时需要去掉 `puppeteerWaitForTimeout` 上的注释并修改为合适的值。
 
 本工程 `src/md_auto_gen.sh` 的完整脚本如下。`-o` 是位掩码：bit0 导出 HTML、bit1 导出 PDF、bit2 导出 EPUB，默认 `3` 即 HTML + PDF；`-i` 指定单个文件，`-m` 控制是否把产物移动到 `../books`。脚本中的 `enableScriptExecution`、`enableCriticMarkupSyntax`、`enableExtendedTableSyntax`、`enableTypographer` 均已开启。
 
@@ -4583,7 +4716,7 @@ class: "my-class1 my-class2"
 | CommonMark 规范 | <https://commonmark.org/> |
 | GFM 规范 | <https://github.github.com/gfm/> |
 | Mermaid 官方文档 | <https://mermaid.js.org/intro/> |
-| KaTeX 官方文档 | <https://katex.org/docs/node> |
+| KaTeX 官方文档 | <https://katex.org/docs/supported.html> |
 | MPE 中文文档 | <https://shd101wyy.github.io/markdown-preview-enhanced/#/zh-cn/> |
 | crossnote 仓库 | <https://github.com/shd101wyy/crossnote> |
 | mdBook 官方文档 | <https://rust-lang.github.io/mdBook/> |
