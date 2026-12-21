@@ -83,9 +83,11 @@
 [string]$crop_window = ""
 
 # 自动黑边探测（仅在没有手动指定 crop 参数时生效）
+# 配置文件中裁剪参数写 (auto) 时，对该行单独启用自动探测，不受 auto_crop 开关限制
 [int]$auto_crop = 0             # 0 = 关闭自动探测
                                 # >0 = 开启，值为「从片头采样的秒数」（如 5 表示采样前 5 秒）
-                                # 手动指定了 (x,y,w,h) 时本选项被忽略
+                                # 手动指定了 (x,y,w,h) 时本选项被忽略；写 (auto) 则只对该行强制探测
+                                # (auto) 且 auto_crop=0 时按默认 5 秒采样
                                 # 采样越久结果越稳，但启动越慢；黑边若仅出现在片尾需调大
 [int]$crop_black = 32           # 黑边判定阈值（0-255）：边像素亮度低于此值才算黑边
                                 # 深灰边裁不掉 → 调大；暗场景画面被误裁 → 调小
@@ -93,7 +95,8 @@
                                 # 几像素的安慰性裁剪没意义还多一次重编码，可调大到 32
                                 # 想更激进地裁 → 调小到 8
 # 裁剪预览图（把探测结果画到一帧实拍画面上，肉眼确认裁得对不对）
-[int]$crop_preview = 1          # 裁剪预览图：0 = 不生成；1 = 自动裁剪生效时生成一张 PNG
+[int]$crop_preview = 1          # 裁剪预览图：0 = 不生成；1 = 只要本次发生裁剪就生成一张 PNG
+                                # 覆盖配置文件指定、全局裁剪窗口、自动黑边探测三种来源
                                 # 绿框内=保留画面，压暗区=将被裁掉，底部信息栏给出各边裁掉量
 [int]$preview_at = 2            # 取第几秒的帧做预览（超出时长会自动回退到中点）
 [int]$preview_max = 1280        # 预览图最长边（像素），4K 源也不会出超大图
@@ -182,7 +185,7 @@ function Invoke-Ffmpeg {
     $ErrorActionPreference = 'Continue'
     $PSNativeCommandUseErrorActionPreference = $false
 
-    Write-Host ("执行: ffmpeg " + (Format-CommandLine -Parts $Arguments)) -ForegroundColor Blue
+    Write-Host ("执行：ffmpeg " + (Format-CommandLine -Parts $Arguments)) -ForegroundColor Blue
 
     $lines = New-Object -TypeName 'System.Collections.Generic.List[string]'
     $lastWasProgress = $false
@@ -304,7 +307,10 @@ function Show-Help {
     Write-Host "  自动探测仅在未手动指定 (x,y,w,h) 时生效；crop_black 调黑边判定阈值，crop_threshold 调最小裁剪量"
     Write-Host "  crop_window=`"(x,y,w,h)`" 为全局裁剪窗口：优先级低于配置文件指定、高于 auto_crop"
     Write-Host "  该窗口为空、格式非法或超出源画面时不生效，此时 auto_crop 仍可继续生效"
-    Write-Host "  crop_preview=1 时，自动裁剪生效会在输出目录生成 <原名>_裁剪预览.png（绿框=保留，压暗=裁掉）"
+    Write-Host "  crop_preview=1 时，只要发生裁剪就生成 <原名>_裁剪预览.png（绿框=保留，压暗=裁掉）"
+    Write-Host "  指定了开始时间时，自动黑边探测与裁剪预览都从开始时间起算，否则从头开始"
+    Write-Host "  配置文件中裁剪参数写 (auto) 时，对该行单独启用自动黑边探测，优先于全局裁剪窗口"
+    Write-Host "  (auto) 不受 auto_crop 开关限制；auto_crop=0 时按默认 5 秒采样"
     Write-Host "  CUDA模式下2-pass会被强制降为CQP恒定质量模式"
     Write-Host "  多视频流文件按主视频流(v:0)码率判定；跳过编码时保留全部视频流，重编码时仅写入主视频流"
     Write-Host "  依赖：ffmpeg / ffprobe 需加入 PATH（无需 jq、bc 等 Linux 工具）"
@@ -603,6 +609,26 @@ function Log-Status {
 }
 
 #==============================================================================
+# 时间字符串 -> 秒数（支持 SS / MM:SS / HH:MM:SS；空或非法记 0）
+# 用于把剪切起点换算成秒，再与 preview_at 偏移相加得到预览采样点
+#==============================================================================
+function Convert-TimeToSeconds {
+    param([string]$Text)
+    if ([string]::IsNullOrWhiteSpace($Text)) { return 0.0 }
+    $parts = $Text.Split(':')
+    if ($parts.Count -gt 3) { return 0.0 }
+    $inv = [System.Globalization.CultureInfo]::InvariantCulture
+    $v = 0.0
+    foreach ($part in $parts) {
+        $n = 0.0
+        if (-not [double]::TryParse($part, [System.Globalization.NumberStyles]::Float, $inv, [ref]$n)) { return 0.0 }
+        $v = $v * 60 + $n
+    }
+    if ($v -lt 0) { return 0.0 }
+    return $v
+}
+
+#==============================================================================
 # 全局裁剪窗口校验
 # 参数：$Window - 窗口字符串 "(x,y,w,h)"，$SrcWidth / $SrcHeight - 源画面宽高
 # 返回：合法时输出规范化后的 "(x,y,w,h)"；空 / 格式非法 / 超出画面输出空字符串
@@ -625,6 +651,7 @@ function Test-CropWindow {
 # 参数：$InputFile      - 输入文件路径
 #       $SampleSecs     - 从片头采样的秒数（>0）
 #       $BlackThreshold - 黑边亮度阈值（0-255），低于此值的边像素视为黑边
+#       $StartTime      - 开始时间（如 00:01:44，可空）：有则从该处开始采样，否则从片头
 # 返回："x,y,w,h" 字符串（如 "80,64,480,352"）；无黑边 / 探测失败返回空字符串
 # 原理：片头取 SampleSecs 秒跑 cropdetect，对结果取众数去噪，再对齐到偶数
 # 防线1：丢弃 w/h 为 0 的结果 —— 全黑帧（片头黑场/淡入淡出）会被滤镜判成"整帧皆黑边"
@@ -634,7 +661,8 @@ function Detect-Crop {
     param(
         [string]$InputFile,
         [int]$SampleSecs,
-        [int]$BlackThreshold
+        [int]$BlackThreshold,
+        [string]$StartTime = ''
     )
 
     $ErrorActionPreference = 'Continue'
@@ -644,9 +672,14 @@ function Detect-Crop {
     if ($BlackThreshold -lt 0) { $BlackThreshold = 0 }
     if ($BlackThreshold -gt 255) { $BlackThreshold = 255 }
 
-    # cropdetect=阈值:对齐块数:重置帧数 —— limit 即黑边亮度阈值，reset=0 表示不重置统计
-    $vf = "cropdetect=${BlackThreshold}:16:0"
-    $a = @('-ss', '0', '-i', $InputFile, '-t', "$SampleSecs", '-vf', $vf, '-f', 'null', '-')
+    # cropdetect=阈值:对齐块数:重置帧数 —— limit 即黑边亮度阈值；
+    # reset=1 表示每帧独立重算，由下方取众数去噪；reset=0 会跨帧累积最大内容区（只扩不缩），
+    # 采样窗口开头短暂出现的转场 / 字幕会把边界永久拉宽，之后每帧重复打印同一个值，
+    # 形成"高置信度"假象，取众数也救不了。
+    $vf = "cropdetect=${BlackThreshold}:16:1"
+    $ss = if ([string]::IsNullOrWhiteSpace($StartTime)) { '0' } else { $StartTime }
+    $a = @('-ss', $ss, '-i', $InputFile, '-t', "$SampleSecs", '-vf', $vf, '-f', 'null', '-')
+    Write-Host ("执行: ffmpeg " + (Format-CommandLine -Parts $a)) -ForegroundColor Blue
 
     # cropdetect 输出走 stderr，2>&1 合并后逐行解析
     $lines = New-Object -TypeName 'System.Collections.Generic.List[string]'
@@ -695,14 +728,14 @@ function Detect-Crop {
     return "$cx,$cy,$cw,$ch"
 }
 
-
 #==============================================================================
 # 裁剪预览图生成函数
 # 参数：$InputFile  - 视频路径
 #       $Crop       - "x,y,w,h" 裁剪框
 #       $Output     - 输出 PNG 路径
-#       $AtSec      - 取第几秒的帧
+#       $AtSec      - 取第几秒的帧（相对剪切起点的偏移）
 #       $Label      - 左上角标签（可空）
+#       $StartSec   - 剪切起点秒数：有开始时间时从开始时间起算，否则从头
 # 画面构成：整帧缩放 → 裁掉区压暗(black@0.55) → 保留区绿框 → 四角亮绿定位标 → 底部信息栏
 # 说明：坐标按预览图缩放比例换算；失败只返回 $false，绝不影响主转码流程
 #==============================================================================
@@ -712,7 +745,8 @@ function New-CropPreview {
         [string]$Crop,
         [string]$Output,
         [int]$AtSec = 3,
-        [string]$Label = ''
+        [string]$Label = '',
+        [double]$StartSec = 0
     )
 
     $ErrorActionPreference = 'Continue'
@@ -774,12 +808,18 @@ function New-CropPreview {
     $at = $AtSec
     $dur = 0.0
     try { $dur = [double]$vi.Duration } catch { $dur = 0.0 }
-    if ($dur -gt 0.5) {
-        if ($at -gt $dur - 0.5) { $at = [int][math]::Round($dur / 2) }
+    # 采样点：以剪切起点为基准，$at 是相对偏移；剩余时长不足时回退到剩余区间的中点
+    # 绝对采样点 = 起点 + 偏移；无开始时间时起点为 0，即从片头算
+    if ($StartSec -lt 0) { $StartSec = 0 }
+    $span = $dur - $StartSec
+    if ($span -lt 0) { $span = 0 }
+    if ($span -gt 0.5) {
+        if ($at -gt $span - 0.5) { $at = [int][math]::Round($span / 2) }
     } else {
         $at = 0
     }
     if ($at -lt 0) { $at = 0 }
+    $absAt = ($StartSec + $at).ToString('0.###', [System.Globalization.CultureInfo]::InvariantCulture)
 
     $fsize = [int][math]::Round($vw / 55)
     if ($fsize -lt 12) { $fsize = 12 }
@@ -839,8 +879,10 @@ function New-CropPreview {
     [void]$chain.Add("drawtext=text='${txt}':fontfile='${preview_font}':fontsize=${fsize}:fontcolor=white@0.9:x=14:y=$($barY + [int]($barH * 0.32))")
 
     $vf = $chain -join ','
-    $a = @('-y', '-v', 'error', '-ss', "$at", '-i', $InputFile,
+    $a = @('-y', '-v', 'error', '-ss', $absAt, '-i', $InputFile,
            '-pix_fmt', 'rgba', '-frames:v', '1', '-vf', $vf, '-q:v', '2', $Output)
+    Write-Host ("执行: ffmpeg " + (Format-CommandLine -Parts $a)) -ForegroundColor Blue
+
     & ffmpeg @a 2>&1 | Out-Null
     $ec = $LASTEXITCODE
 
@@ -1166,10 +1208,19 @@ function Encode-Video {
     $actualHeight = $info.Height
     $filterChain  = ''
 
-    # 3.1 全局裁剪窗口：仅在该行未指定 (x,y,w,h) 时参与，优先级高于 auto_crop
+    # 3.1 配置文件 (auto)：对该行单独启用自动黑边探测
+    #     优先于全局裁剪窗口，且不依赖 auto_crop 开关；探测无效时不回落到全局窗口
+    $forceAutoCrop = $false
+    if ($CropParams -ieq '(auto)') {
+        $CropParams = ''
+        $forceAutoCrop = $true
+        Write-Host "配置文件指定 (auto)：本行单独启用自动黑边探测" -ForegroundColor Blue
+    }
+
+    # 3.2 全局裁剪窗口：仅在该行未指定 (x,y,w,h) 时参与，优先级高于 auto_crop
     #     校验通过则复用手动裁剪的解析与滤镜拼接；不通过时 $CropParams 保持为空，
     #     下方 auto_crop 分支仍可继续生效
-    if ([string]::IsNullOrEmpty($CropParams) -and -not [string]::IsNullOrWhiteSpace($crop_window)) {
+    if (-not $forceAutoCrop -and [string]::IsNullOrEmpty($CropParams) -and -not [string]::IsNullOrWhiteSpace($crop_window)) {
         $cwNorm = Test-CropWindow -Window $crop_window -SrcWidth $info.Width -SrcHeight $info.Height
         if (-not [string]::IsNullOrEmpty($cwNorm)) {
             $CropParams = $cwNorm
@@ -1179,12 +1230,15 @@ function Encode-Video {
         }
     }
 
-    # 3.2 自动黑边探测：auto_crop>0 且未手动指定 crop 时生效
-    #     auto_crop 的值即采样秒数；探测失败/面积异常/裁剪量不足时保持 $CropParams 为空，走原逻辑
+    # 3.3 自动黑边探测：auto_crop>0 或该行指定 (auto)，且未手动指定 crop 时生效
+    #     auto_crop 的值即采样秒数；(auto) 且 auto_crop=0 时用默认 5 秒
+    #     探测失败/面积异常/裁剪量不足时保持 $CropParams 为空，走原逻辑
     #     全局裁剪窗口已生效时 $CropParams 非空，本分支自动跳过
-    if ($auto_crop -gt 0 -and [string]::IsNullOrEmpty($CropParams)) {
-        Write-Host "自动黑边探测中 (采样 ${auto_crop}s, 阈值 ${crop_black})..." -ForegroundColor Yellow
-        $detected = Detect-Crop -InputFile $InputFile -SampleSecs $auto_crop -BlackThreshold $crop_black
+    $detectSecs = $auto_crop
+    if ($forceAutoCrop -and $detectSecs -le 0) { $detectSecs = 5 }
+    if (($auto_crop -gt 0 -or $forceAutoCrop) -and [string]::IsNullOrEmpty($CropParams)) {
+        Write-Host "自动黑边探测中 (采样 ${detectSecs}s, 阈值 ${crop_black})..." -ForegroundColor Yellow
+        $detected = Detect-Crop -InputFile $InputFile -SampleSecs $detectSecs -BlackThreshold $crop_black -StartTime $startTime
 
         if (-not [string]::IsNullOrEmpty($detected)) {
             $dc = $detected.Split(',')
@@ -1209,23 +1263,6 @@ function Encode-Video {
                     # 包装成 (x,y,w,h) 复用下方手动 crop 的解析与滤镜拼接逻辑
                     $CropParams = "($dcX,$dcY,$dcW,$dcH)"
                     Write-Host "自动裁剪: 应用探测结果 $CropParams (裁掉 W=${cutW} H=${cutH})" -ForegroundColor Yellow
-
-                    # 生成裁剪预览图（失败不影响主流程，仅告警）
-                    if ($crop_preview -eq 1) {
-                        try {
-                            $pvName = $baseName + '_裁剪预览.png'
-                            $pvPath = Join-Path -Path $OutputDir -ChildPath $pvName
-                            $pvOk = New-CropPreview -InputFile $InputFile -Crop "$dcX,$dcY,$dcW,$dcH" `
-                                                    -Output $pvPath -AtSec $preview_at -Label '自动裁剪预览'
-                            if ($pvOk) {
-                                Write-Host "裁剪预览: $pvPath" -ForegroundColor Cyan
-                            } else {
-                                Write-Host "裁剪预览生成失败，跳过（不影响转码）" -ForegroundColor Yellow
-                            }
-                        } catch {
-                            Write-Host "裁剪预览生成异常，跳过（不影响转码）: $($_.Exception.Message)" -ForegroundColor Yellow
-                        }
-                    }
                 }
             }
         } else {
@@ -1247,7 +1284,28 @@ function Encode-Video {
         Write-Host "裁剪后分辨率: ${actualWidth}x${actualHeight}"
     }
 
-    #---------------------------------------------------------------------
+    # 3.4 裁剪预览图：只要 $crop_preview=1 且本次确有裁剪就生成，
+    #     覆盖配置文件指定 / 全局裁剪窗口 / 自动黑边探测三种来源；
+    #     有开始时间时从开始时间起算，否则从头算；生成失败只告警，不影响主转码流程
+    if ($crop_preview -eq 1 -and -not [string]::IsNullOrEmpty($CropParams) -and $CropParams.Length -ge 2) {
+        try {
+            $pvClean = $CropParams.Substring(1, $CropParams.Length - 2)
+            $pvStart = 0.0
+            if (-not [string]::IsNullOrWhiteSpace($startTime)) { $pvStart = Convert-TimeToSeconds -Text $startTime }
+            $pvName = $baseName + '_裁剪预览.png'
+            $pvPath = Join-Path -Path $OutputDir -ChildPath $pvName
+            $pvOk = New-CropPreview -InputFile $InputFile -Crop $pvClean `
+                                    -Output $pvPath -AtSec $preview_at -Label '裁剪预览' -StartSec $pvStart
+            if ($pvOk) {
+                Write-Host "裁剪预览: $pvPath" -ForegroundColor Cyan
+            } else {
+                Write-Host "裁剪预览生成失败，跳过（不影响转码）" -ForegroundColor Yellow
+            }
+        } catch {
+            Write-Host "裁剪预览生成异常，跳过（不影响转码）: $($_.Exception.Message)" -ForegroundColor Yellow
+        }
+    }
+ #---------------------------------------------------------------------
     # 4. 处理缩放参数（手动指定 或 自动缩放）
     #---------------------------------------------------------------------
     $scaledWidth  = $actualWidth
@@ -1283,7 +1341,7 @@ function Encode-Video {
             }
         }
     }
-    elseif ([string]::IsNullOrEmpty($TimeRange) -and [string]::IsNullOrEmpty($CropParams)) {
+    elseif ([string]::IsNullOrEmpty($CropParams)) {
         # 文件夹模式且无手动缩放、无裁剪：尝试自动缩放
         $auto = Calculate-AutoScale -Width $actualWidth -Height $actualHeight
         if (-not [string]::IsNullOrEmpty($auto)) {

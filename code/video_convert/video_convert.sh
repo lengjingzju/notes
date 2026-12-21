@@ -70,9 +70,11 @@ only_probe=0        # 0 = 探测并执行编码；1 = 仅探测不编码
 crop_window=""
 
 # 自动黑边探测（仅在没有手动指定 crop 参数时生效）
+# 配置文件中裁剪参数写 (auto) 时，对该行单独启用自动探测，不受 auto_crop 开关限制
 auto_crop=0         # 0 = 关闭自动探测
                     # >0 = 开启，值为「从片头采样的秒数」（如 5 表示采样前 5 秒）
-                    # 手动指定了 (x,y,w,h) 时本选项被忽略
+                    # 手动指定了 (x,y,w,h) 时本选项被忽略；写 (auto) 则只对该行强制探测
+                    # (auto) 且 auto_crop=0 时按默认 5 秒采样
                     # 采样越久结果越稳，但启动越慢；黑边若仅出现在片尾需调大
 crop_black=32       # 黑边判定阈值（0-255）：边像素亮度低于此值才算黑边
                     # 深灰边裁不掉 → 调大；暗场景画面被误裁 → 调小
@@ -80,7 +82,8 @@ crop_threshold=16   # 最小裁剪量（像素）：裁掉的宽度/高度取较
                     # 几像素的安慰性裁剪没意义还多一次重编码，可调大到 32
                     # 想更激进地裁 → 调小到 8
 # 裁剪预览图（把探测结果画到一帧实拍画面上，肉眼确认裁得对不对）
-crop_preview=1      # 0 = 不生成；1 = 自动裁剪生效时生成一张 PNG
+crop_preview=1      # 0 = 不生成；1 = 只要本次发生裁剪就生成一张 PNG
+                    # 覆盖配置文件指定、全局裁剪窗口、自动黑边探测三种来源
                     # 绿框内=保留画面，压暗区=将被裁掉，底部信息栏给出各边裁掉量
 preview_at=3        # 取第几秒的帧做预览（超出时长会自动回退到中点）
 preview_max=1280    # 预览图最长边（像素），4K 源也不会出超大图
@@ -167,7 +170,10 @@ show_help() {
     echo "  自动探测仅在未手动指定 (x,y,w,h) 时生效；crop_black 调黑边判定阈值，crop_threshold 调最小裁剪量"
     echo "  crop_window=\"(x,y,w,h)\" 为全局裁剪窗口：优先级低于配置文件指定、高于 auto_crop"
     echo "  该窗口为空、格式非法或超出源画面时不生效，此时 auto_crop 仍可继续生效"
-    echo "  crop_preview=1 时，自动裁剪生效会在输出目录生成 <原名>_裁剪预览.png（绿框=保留，压暗=裁掉）"
+    echo "  crop_preview=1 时，只要发生裁剪就生成 <原名>_裁剪预览.png（绿框=保留，压暗=裁掉）"
+    echo "  指定了开始时间时，自动黑边探测与裁剪预览都从开始时间起算，否则从头开始"
+    echo "  配置文件中裁剪参数写 (auto) 时，对该行单独启用自动黑边探测，优先于全局裁剪窗口"
+    echo "  (auto) 不受 auto_crop 开关限制；auto_crop=0 时按默认 5 秒采样"
     echo "  CUDA模式下2-pass会被强制降为CQP恒定质量模式"
     echo "  多视频流文件按主视频流(v:0)码率判定；跳过编码时保留全部视频流，重编码时仅写入主视频流"
     exit 1
@@ -442,6 +448,24 @@ log_status() {
 }
 
 #==============================================================================
+# 时间字符串 -> 秒数（支持 SS / MM:SS / HH:MM:SS；空或非法记 0）
+# 用于把剪切起点换算成秒，再与 preview_at 偏移相加得到预览采样点
+#==============================================================================
+time_to_seconds() {
+    awk -v t="$1" 'BEGIN {
+        n = split(t, p, ":")
+        v = 0
+        ok = 1
+        if (n > 3) ok = 0
+        for (i = 1; i <= n; i++) {
+            if (p[i] !~ /^[0-9]+([.][0-9]+)?$/) ok = 0
+            v = v * 60 + p[i] + 0
+        }
+        printf "%.3f", (ok && v > 0) ? v : 0
+    }'
+}
+
+#==============================================================================
 # 全局裁剪窗口校验
 # 参数：$1 - 窗口字符串 "(x,y,w,h)"，$2 - 源画面宽，$3 - 源画面高
 # 返回：合法时输出规范化后的 "(x,y,w,h)" 并回 0；空 / 格式非法 / 超出画面输出空并回 1
@@ -464,6 +488,7 @@ validate_crop_window() {
 # 参数：$1 - 输入文件路径
 #       $2 - 从片头采样的秒数（>0）
 #       $3 - 黑边亮度阈值（0-255），低于此值的边像素视为黑边
+#       $4 - 开始时间（如 00:01:44，可空）：有则从该处开始采样，否则从片头
 # 返回：在全局变量 DETECTED_CROP 中写入 "x,y,w,h"（如 "80,64,480,352"）；
 #       无黑边 / 探测失败时 DETECTED_CROP 为空
 # 原理：片头采样跑 cropdetect，对结果取众数去噪，再对齐到偶数
@@ -474,16 +499,23 @@ detect_crop() {
     local input_file="$1"
     local sample_secs="${2:-5}"
     local black_threshold="${3:-24}"
+    local start="${4:-0}"
+    [ -z "$start" ] && start=0
     DETECTED_CROP=""
 
     [ "$sample_secs" -le 0 ] 2>/dev/null && sample_secs=5
     [ "$black_threshold" -lt 0 ] 2>/dev/null && black_threshold=0
     [ "$black_threshold" -gt 255 ] 2>/dev/null && black_threshold=255
 
-    # cropdetect=阈值:对齐块数:重置帧数 —— limit 即黑边亮度阈值，reset=0 表示不重置统计
+    # cropdetect=阈值:对齐块数:重置帧数 —— limit 即黑边亮度阈值；
+    # reset=1 表示每帧独立重算，由下方取众数去噪；reset=0 会跨帧累积最大内容区（只扩不缩），
+    # 采样窗口开头短暂出现的转场 / 字幕会把边界永久拉宽，之后每帧重复打印同一个值，
+    # 形成"高置信度"假象，取众数也救不了。
+    echo -e "${BLUE}执行：ffmpeg -ss \"$start\" -i \"$input_file\" -t \"$sample_secs\" \
+        -vf \"cropdetect=${black_threshold}:16:1\" -f null${NC}"
     local crop_lines
-    crop_lines=$(ffmpeg -ss 0 -i "$input_file" -t "$sample_secs" \
-        -vf "cropdetect=${black_threshold}:16:0" -f null - 2>&1)
+    crop_lines=$(ffmpeg -ss "$start" -i "$input_file" -t "$sample_secs" \
+        -vf "cropdetect=${black_threshold}:16:1" -f null - 2>&1)
 
     # 统计每个候选裁剪框出现次数，取众数（首帧/过渡帧的异常值会被自然过滤）
     local -A counts=()
@@ -525,13 +557,14 @@ detect_crop() {
 
 #==============================================================================
 # 裁剪预览图生成函数
-# 参数：$1 - 输入视频，$2 - "x,y,w,h" 裁剪框，$3 - 输出 PNG，$4 - 取第几秒，$5 - 左上角标签
+# 参数：$1 - 输入视频，$2 - "x,y,w,h" 裁剪框，$3 - 输出 PNG，$4 - 取第几秒，$5 - 左上角标签，
+#       $6 - 剪切起点秒数：$4 为相对该起点的偏移，有开始时间时从开始时间起算，否则从头
 # 返回：0 成功，非 0 失败（失败只告警，不影响主流程）
 # 画面构成：整帧缩放 → 裁掉区压暗(black@0.55) → 保留区绿框 → 四角亮绿定位标 → 底部信息栏
 # 说明：坐标按预览图缩放比例换算；无 bc 依赖，浮点换算一律走 awk
 #==============================================================================
 make_crop_preview() {
-    local src="$1" crop="$2" out="$3" at="${4:-3}" label="${5:-}"
+    local src="$1" crop="$2" out="$3" at="${4:-3}" label="${5:-}" start_sec="${6:-0}"
 
     local cx cy cw ch
     IFS=',' read -r cx cy cw ch <<< "$crop"
@@ -583,13 +616,18 @@ make_crop_preview() {
     if [ $((bx + bw)) -gt "$vw" ]; then bw=$((vw - bx)); fi
     if [ $((by + bh)) -gt "$vh" ]; then bh=$((vh - by)); fi
 
-    # 采样点不得超过时长（短片回退到中点）
-    if awk -v d="$dur" 'BEGIN{exit !(d>0.5)}'; then
-        at=$(awk -v a="$at" -v d="$dur" 'BEGIN{printf "%d", (a<d-0.5)?a:(d/2)}')
+    # 采样点：以剪切起点为基准，$4 是相对偏移；剩余时长不足时回退到剩余区间的中点
+    # 绝对采样点 = 起点 + 偏移；无开始时间时起点为 0，即从片头算
+    case "$start_sec" in ''|*[!0-9.]*) start_sec=0 ;; esac
+    local span abs_at
+    span=$(awk -v d="$dur" -v s="$start_sec" 'BEGIN{printf "%.3f", (d>s)?(d-s):0}')
+    if awk -v d="$span" 'BEGIN{exit !(d>0.5)}'; then
+        at=$(awk -v a="$at" -v d="$span" 'BEGIN{printf "%.3f", (a<d-0.5)?a:(d/2)}')
     else
         at=0
     fi
-    [ "$at" -lt 0 ] && at=0
+    at=$(awk -v a="$at" 'BEGIN{printf "%.3f", (a>0)?a:0}')
+    abs_at=$(awk -v s="$start_sec" -v a="$at" 'BEGIN{printf "%.3f", s+a}')
 
     # 字号与信息栏
     local fsize bar_h bar_y
@@ -642,7 +680,8 @@ make_crop_preview() {
         chain="${chain},drawtext=text='${txt}':fontfile='${preview_font}':fontsize=${fsize}:fontcolor=white@0.9:x=14:y=$((bar_y + bar_h * 32 / 108))"
     fi
 
-    ffmpeg -y -v error -ss "$at" -i "$src" -pix_fmt rgba -frames:v 1 -vf "$chain" -q:v 2 "$out" 2>/dev/null
+    echo -e "${BLUE}执行：ffmpeg -y -v error -ss \"$abs_at\" -i \"$src\" -pix_fmt rgba -frames:v 1 -vf \"$chain\" -q:v 2 \"$out\"${NC}"
+    ffmpeg -y -v error -ss "$abs_at" -i "$src" -pix_fmt rgba -frames:v 1 -vf "$chain" -q:v 2 "$out" 2>/dev/null
 }
 
 #==============================================================================
@@ -954,10 +993,19 @@ encode_video() {
     local actual_height=$height
     local filter_complex=""
 
-    # 3.1 全局裁剪窗口：仅在该行未指定 (x,y,w,h) 时参与，优先级高于 auto_crop
+    # 3.1 配置文件 (auto)：对该行单独启用自动黑边探测
+    #     优先于全局裁剪窗口，且不依赖 auto_crop 开关；探测无效时不回落到全局窗口
+    local force_auto_crop=0
+    if [ "${crop_params}" = "(auto)" ]; then
+        crop_params=""
+        force_auto_crop=1
+        echo -e "${BLUE}配置文件指定 (auto)：本行单独启用自动黑边探测${NC}"
+    fi
+
+    # 3.2 全局裁剪窗口：仅在该行未指定 (x,y,w,h) 时参与，优先级高于 auto_crop
     #     校验通过则复用手动裁剪的解析与滤镜拼接；不通过时 crop_params 保持为空，
     #     下方 auto_crop 分支仍可继续生效
-    if [ -z "$crop_params" ] && [ -n "${crop_window:-}" ]; then
+    if [ "$force_auto_crop" -eq 0 ] && [ -z "$crop_params" ] && [ -n "${crop_window:-}" ]; then
         local cw_norm
         cw_norm=$(validate_crop_window "$crop_window" "$width" "$height") || cw_norm=''
         if [ -n "$cw_norm" ]; then
@@ -968,12 +1016,15 @@ encode_video() {
         fi
     fi
 
-    # 3.2 自动黑边探测：auto_crop>0 且未手动指定 crop 时生效
-    #     auto_crop 的值即采样秒数；探测失败/面积异常/裁剪量不足时保持 crop_params 为空，走原逻辑
+    # 3.3 自动黑边探测：auto_crop>0 或该行指定 (auto)，且未手动指定 crop 时生效
+    #     auto_crop 的值即采样秒数；(auto) 且 auto_crop=0 时用默认 5 秒
+    #     探测失败/面积异常/裁剪量不足时保持 crop_params 为空，走原逻辑
     #     全局裁剪窗口已生效时 crop_params 非空，本分支自动跳过
-    if [ "$auto_crop" -gt 0 ] && [ -z "$crop_params" ]; then
-        echo -e "${YELLOW}自动黑边探测中 (采样 ${auto_crop}s, 阈值 ${crop_black})...${NC}"
-        detect_crop "$input_file" "$auto_crop" "$crop_black"
+    local detect_secs=$auto_crop
+    if [ "$force_auto_crop" -eq 1 ] && [ "$detect_secs" -le 0 ]; then detect_secs=5; fi
+    if [ -z "$crop_params" ] && { [ "$auto_crop" -gt 0 ] || [ "$force_auto_crop" -eq 1 ]; }; then
+        echo -e "${YELLOW}自动黑边探测中 (采样 ${detect_secs}s, 阈值 ${crop_black})...${NC}"
+        detect_crop "$input_file" "$detect_secs" "$crop_black" "$start_time"
         if [ -n "$DETECTED_CROP" ]; then
             local dc_x dc_y dc_w dc_h
             dc_x=$(echo "$DETECTED_CROP" | cut -d, -f1)
@@ -1004,16 +1055,6 @@ encode_video() {
                     # 包装成 (x,y,w,h) 复用下方手动 crop 的解析与滤镜拼接逻辑
                     crop_params="(${dc_x},${dc_y},${dc_w},${dc_h})"
                     echo -e "${YELLOW}自动裁剪: 应用探测结果 $crop_params (裁掉 W=${cut_w} H=${cut_h})${NC}"
-
-                    # 生成裁剪预览图（失败不影响主流程，仅告警）
-                    if [ "${crop_preview:-0}" -eq 1 ]; then
-                        local pv_path="${output_dir}/${basename}_裁剪预览.png"
-                        if make_crop_preview "$input_file" "${dc_x},${dc_y},${dc_w},${dc_h}" "$pv_path" "${preview_at:-3}" "自动裁剪预览"; then
-                            echo -e "${CYAN}裁剪预览: $pv_path${NC}"
-                        else
-                            echo -e "${YELLOW}裁剪预览生成失败，跳过（不影响转码）${NC}"
-                        fi
-                    fi
                 fi
             fi
         else
@@ -1030,7 +1071,21 @@ encode_video() {
         echo -e "裁剪后分辨率: ${actual_width}x${actual_height}"
     fi
 
-    #---------------------------------------------------------------------
+    # 3.4 裁剪预览图：只要 crop_preview=1 且本次确有裁剪就生成，
+    #     覆盖配置文件指定 / 全局裁剪窗口 / 自动黑边探测三种来源；
+    #     有开始时间时从开始时间起算，否则从头算；生成失败只告警，不影响主转码流程
+    if [ "${crop_preview:-0}" -eq 1 ] && [ -n "$crop_params" ]; then
+        local pv_crop=${crop_params:1:-1}
+        local pv_start=0
+        if [ -n "$start_time" ]; then pv_start=$(time_to_seconds "$start_time"); fi
+        local pv_path="${output_dir}/${basename}_裁剪预览.png"
+        if make_crop_preview "$input_file" "$pv_crop" "$pv_path" "${preview_at:-3}" "裁剪预览" "$pv_start"; then
+            echo -e "${CYAN}裁剪预览: $pv_path${NC}"
+        else
+            echo -e "${YELLOW}裁剪预览生成失败，跳过（不影响转码）${NC}"
+        fi
+    fi
+ #---------------------------------------------------------------------
     # 4. 处理缩放参数（手动指定 或 自动缩放）
     #---------------------------------------------------------------------
     local scaled_width=$actual_width
@@ -1067,7 +1122,7 @@ encode_video() {
                 echo -e "缩放后分辨率: ${scaled_width}x${scaled_height}"
             fi
         fi
-    elif [ -z "$time_range" ] && [ -z "$crop_params" ]; then
+    elif [ -z "$crop_params" ]; then
         # 文件夹模式且无手动缩放、无裁剪：尝试自动缩放
         local auto_scale_result=$(calculate_auto_scale $actual_width $actual_height)
         if [ -n "$auto_scale_result" ]; then
