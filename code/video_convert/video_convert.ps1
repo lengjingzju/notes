@@ -82,6 +82,11 @@
 # 示例：$crop_window = "(400,0,480,720)"
 [string]$crop_window = ""
 
+# 黑边探测与裁剪预览的起始时间（与剪切起始时间解耦，格式 SS / MM:SS / HH:MM:SS）
+# 仅影响探测与预览，不改变剪切起点；有剪切起始时间时优先用它，否则取本项，两者都为空则从头开始。
+# 仅当使用本项时，起点 + max(5, auto_crop, preview_at) 超出视频时长才自动退回 0。
+[string]$crop_begin = ""
+
 # 自动黑边探测（仅在没有手动指定 crop 参数时生效）
 # 配置文件中裁剪参数写 (auto) 时，对该行单独启用自动探测，不受 auto_crop 开关限制
 [int]$auto_crop = 0             # 0 = 关闭自动探测
@@ -308,7 +313,8 @@ function Show-Help {
     Write-Host "  crop_window=`"(x,y,w,h)`" 为全局裁剪窗口：优先级低于配置文件指定、高于 auto_crop"
     Write-Host "  该窗口为空、格式非法或超出源画面时不生效，此时 auto_crop 仍可继续生效"
     Write-Host "  crop_preview=1 时，只要发生裁剪就生成 <原名>_裁剪预览.png（绿框=保留，压暗=裁掉）"
-    Write-Host "  指定了开始时间时，自动黑边探测与裁剪预览都从开始时间起算，否则从头开始"
+    Write-Host "  有剪切起始时间时，探测/预览从其起算；否则取 crop_begin，两者都为空则从头开始"
+    Write-Host "  使用 crop_begin 时，起点 + max(5, auto_crop, preview_at) 超出视频时长则退回 0"
     Write-Host "  配置文件中裁剪参数写 (auto) 时，对该行单独启用自动黑边探测，优先于全局裁剪窗口"
     Write-Host "  (auto) 不受 auto_crop 开关限制；auto_crop=0 时按默认 5 秒采样"
     Write-Host "  CUDA模式下2-pass会被强制降为CQP恒定质量模式"
@@ -610,7 +616,7 @@ function Log-Status {
 
 #==============================================================================
 # 时间字符串 -> 秒数（支持 SS / MM:SS / HH:MM:SS；空或非法记 0）
-# 用于把剪切起点换算成秒，再与 preview_at 偏移相加得到预览采样点
+# 用于把探测/预览起点换算成秒，再与 preview_at 偏移相加得到预览采样点
 #==============================================================================
 function Convert-TimeToSeconds {
     param([string]$Text)
@@ -1208,6 +1214,24 @@ function Encode-Video {
     $actualHeight = $info.Height
     $filterChain  = ''
 
+    # 黑边探测与裁剪预览的起始时间：剪切起始时间优先，否则取 crop_begin，否则从头
+    $cropStart = '0'
+    if (-not [string]::IsNullOrWhiteSpace($startTime)) {
+        $cropStart = $startTime
+    } elseif (-not [string]::IsNullOrWhiteSpace($crop_begin)) {
+        $cropStart = $crop_begin
+
+        # 仅取 crop_begin 值时校验：起点 + 探测/预览所需最大跨度不得超出视频时长
+        $span = [math]::Max(5, [math]::Max($auto_crop, $preview_at))
+        $beginSec = Convert-TimeToSeconds -Text $cropStart
+        $durVal = 0.0
+        try { $durVal = [double]::Parse([string]$info.Duration, [System.Globalization.CultureInfo]::InvariantCulture) } catch { }
+        if ($beginSec + $span -gt $durVal) {
+            $cropStart = '0'
+            Write-Host "探测/预览起点超出时长，退回 0" -ForegroundColor Blue
+        }
+    }
+
     # 3.1 配置文件 (auto)：对该行单独启用自动黑边探测
     #     优先于全局裁剪窗口，且不依赖 auto_crop 开关；探测无效时不回落到全局窗口
     $forceAutoCrop = $false
@@ -1238,7 +1262,7 @@ function Encode-Video {
     if ($forceAutoCrop -and $detectSecs -le 0) { $detectSecs = 5 }
     if (($auto_crop -gt 0 -or $forceAutoCrop) -and [string]::IsNullOrEmpty($CropParams)) {
         Write-Host "自动黑边探测中 (采样 ${detectSecs}s, 阈值 ${crop_black})..." -ForegroundColor Yellow
-        $detected = Detect-Crop -InputFile $InputFile -SampleSecs $detectSecs -BlackThreshold $crop_black -StartTime $startTime
+        $detected = Detect-Crop -InputFile $InputFile -SampleSecs $detectSecs -BlackThreshold $crop_black -StartTime $cropStart
 
         if (-not [string]::IsNullOrEmpty($detected)) {
             $dc = $detected.Split(',')
@@ -1286,12 +1310,12 @@ function Encode-Video {
 
     # 3.4 裁剪预览图：只要 $crop_preview=1 且本次确有裁剪就生成，
     #     覆盖配置文件指定 / 全局裁剪窗口 / 自动黑边探测三种来源；
-    #     有开始时间时从开始时间起算，否则从头算；生成失败只告警，不影响主转码流程
+    #     起点由剪切起始时间或 crop_begin 决定，否则从头算；生成失败只告警，不影响主转码流程
     if ($crop_preview -eq 1 -and -not [string]::IsNullOrEmpty($CropParams) -and $CropParams.Length -ge 2) {
         try {
             $pvClean = $CropParams.Substring(1, $CropParams.Length - 2)
             $pvStart = 0.0
-            if (-not [string]::IsNullOrWhiteSpace($startTime)) { $pvStart = Convert-TimeToSeconds -Text $startTime }
+            if (-not [string]::IsNullOrWhiteSpace($cropStart)) { $pvStart = Convert-TimeToSeconds -Text $cropStart }
             $pvName = $baseName + '_裁剪预览.png'
             $pvPath = Join-Path -Path $OutputDir -ChildPath $pvName
             $pvOk = New-CropPreview -InputFile $InputFile -Crop $pvClean `
@@ -1520,6 +1544,9 @@ function main {
     if (-not [string]::IsNullOrWhiteSpace($crop_window)) {
         Write-Host "全局裁剪: $crop_window"
     }
+    if (-not [string]::IsNullOrWhiteSpace($crop_begin)) {
+        Write-Host "探测/预览起点: $crop_begin （无剪切起始时间时生效）"
+    }
     if ($auto_crop -gt 0) {
         $pvTip = if ($crop_preview -eq 1) { "开" } else { "关" }
         Write-Host "自动黑边裁剪: 开启 (采样 ${auto_crop}s, 黑边阈值 ${crop_black}, 最小裁剪 ${crop_threshold}px, 预览图 ${pvTip})"
@@ -1554,6 +1581,9 @@ function main {
     Append-Log $logFile "码率基准: 视频轨: ${bitrate_base}kbps@${bitrate_base_pixels}px, HEVC=${bitrate_hevc_scale}/1000, 跳过阈值=${bitrate_skip_ratio}%"
     if (-not [string]::IsNullOrWhiteSpace($crop_window)) {
         Append-Log $logFile "全局裁剪: $crop_window"
+    }
+    if (-not [string]::IsNullOrWhiteSpace($crop_begin)) {
+        Append-Log $logFile "探测/预览起点: $crop_begin （无剪切起始时间时生效）"
     }
     Append-Log $logFile ''
     #---------------------------------------------------------------------

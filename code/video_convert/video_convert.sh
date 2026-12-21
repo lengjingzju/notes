@@ -69,6 +69,11 @@ only_probe=0        # 0 = 探测并执行编码；1 = 仅探测不编码
 # 示例：crop_window="(400,0,480,720)"
 crop_window=""
 
+# 黑边探测与裁剪预览的起始时间（与剪切起始时间解耦，格式 SS / MM:SS / HH:MM:SS）
+# 仅影响探测与预览，不改变剪切起点；有剪切起始时间时优先用它，否则取本项，两者都为空则从头开始。
+# 仅当使用本项时，起点 + max(5, auto_crop, preview_at) 超出视频时长才自动退回 0。
+crop_begin=""
+
 # 自动黑边探测（仅在没有手动指定 crop 参数时生效）
 # 配置文件中裁剪参数写 (auto) 时，对该行单独启用自动探测，不受 auto_crop 开关限制
 auto_crop=0         # 0 = 关闭自动探测
@@ -171,7 +176,8 @@ show_help() {
     echo "  crop_window=\"(x,y,w,h)\" 为全局裁剪窗口：优先级低于配置文件指定、高于 auto_crop"
     echo "  该窗口为空、格式非法或超出源画面时不生效，此时 auto_crop 仍可继续生效"
     echo "  crop_preview=1 时，只要发生裁剪就生成 <原名>_裁剪预览.png（绿框=保留，压暗=裁掉）"
-    echo "  指定了开始时间时，自动黑边探测与裁剪预览都从开始时间起算，否则从头开始"
+    echo "  有剪切起始时间时，探测/预览从其起算；否则取 crop_begin，两者都为空则从头开始"
+    echo "  使用 crop_begin 时，起点 + max(5, auto_crop, preview_at) 超出视频时长则退回 0"
     echo "  配置文件中裁剪参数写 (auto) 时，对该行单独启用自动黑边探测，优先于全局裁剪窗口"
     echo "  (auto) 不受 auto_crop 开关限制；auto_crop=0 时按默认 5 秒采样"
     echo "  CUDA模式下2-pass会被强制降为CQP恒定质量模式"
@@ -449,7 +455,7 @@ log_status() {
 
 #==============================================================================
 # 时间字符串 -> 秒数（支持 SS / MM:SS / HH:MM:SS；空或非法记 0）
-# 用于把剪切起点换算成秒，再与 preview_at 偏移相加得到预览采样点
+# 用于把探测/预览起点换算成秒，再与 preview_at 偏移相加得到预览采样点
 #==============================================================================
 time_to_seconds() {
     awk -v t="$1" 'BEGIN {
@@ -993,6 +999,24 @@ encode_video() {
     local actual_height=$height
     local filter_complex=""
 
+    # 黑边探测与裁剪预览的起始时间：剪切起始时间优先，否则取 crop_begin，否则从头
+    local crop_start=0
+    if [ -n "$start_time" ]; then
+        crop_start="$start_time"
+    elif [ -n "${crop_begin:-}" ]; then
+        crop_start="$crop_begin"
+
+        # 仅取 crop_begin 值时校验：起点 + 探测/预览所需最大跨度不得超出视频时长
+        local span=${auto_crop:-0} begin_sec
+        [ "$span" -lt 5 ] 2>/dev/null && span=5 || span=${span:-5}
+        [ "${preview_at:-3}" -gt "$span" ] 2>/dev/null && span="${preview_at:-3}"
+        begin_sec=$(time_to_seconds "$crop_start")
+        if awk -v b="$begin_sec" -v s="$span" -v d="$duration" 'BEGIN { exit !(b + s > d) }'; then
+            crop_start=0
+            echo -e "${BLUE}探测/预览起点超出时长，退回 0${NC}"
+        fi
+    fi
+
     # 3.1 配置文件 (auto)：对该行单独启用自动黑边探测
     #     优先于全局裁剪窗口，且不依赖 auto_crop 开关；探测无效时不回落到全局窗口
     local force_auto_crop=0
@@ -1024,7 +1048,7 @@ encode_video() {
     if [ "$force_auto_crop" -eq 1 ] && [ "$detect_secs" -le 0 ]; then detect_secs=5; fi
     if [ -z "$crop_params" ] && { [ "$auto_crop" -gt 0 ] || [ "$force_auto_crop" -eq 1 ]; }; then
         echo -e "${YELLOW}自动黑边探测中 (采样 ${detect_secs}s, 阈值 ${crop_black})...${NC}"
-        detect_crop "$input_file" "$detect_secs" "$crop_black" "$start_time"
+        detect_crop "$input_file" "$detect_secs" "$crop_black" "$crop_start"
         if [ -n "$DETECTED_CROP" ]; then
             local dc_x dc_y dc_w dc_h
             dc_x=$(echo "$DETECTED_CROP" | cut -d, -f1)
@@ -1073,11 +1097,11 @@ encode_video() {
 
     # 3.4 裁剪预览图：只要 crop_preview=1 且本次确有裁剪就生成，
     #     覆盖配置文件指定 / 全局裁剪窗口 / 自动黑边探测三种来源；
-    #     有开始时间时从开始时间起算，否则从头算；生成失败只告警，不影响主转码流程
+    #     起点由剪切起始时间或 crop_begin 决定，否则从头算；生成失败只告警，不影响主转码流程
     if [ "${crop_preview:-0}" -eq 1 ] && [ -n "$crop_params" ]; then
         local pv_crop=${crop_params:1:-1}
         local pv_start=0
-        if [ -n "$start_time" ]; then pv_start=$(time_to_seconds "$start_time"); fi
+        if [ -n "$crop_start" ]; then pv_start=$(time_to_seconds "$crop_start"); fi
         local pv_path="${output_dir}/${basename}_裁剪预览.png"
         if make_crop_preview "$input_file" "$pv_crop" "$pv_path" "${preview_at:-3}" "裁剪预览" "$pv_start"; then
             echo -e "${CYAN}裁剪预览: $pv_path${NC}"
@@ -1309,6 +1333,9 @@ main() {
     if [ -n "${crop_window:-}" ]; then
         echo -e "全局裁剪: ${crop_window}"
     fi
+    if [ -n "${crop_begin:-}" ]; then
+        echo -e "探测/预览起点: ${crop_begin} （无剪切起始时间时生效）"
+    fi
     if [ "${auto_crop:-0}" -gt 0 ]; then
         local pv_tip="关"; [ "${crop_preview:-0}" -eq 1 ] && pv_tip="开"
         echo -e "自动黑边裁剪: 开启 (采样 ${auto_crop}s, 黑边阈值 ${crop_black}, 最小裁剪 ${crop_threshold}px, 预览图 ${pv_tip})"
@@ -1345,6 +1372,9 @@ main() {
     echo "码率基准(视频轨): ${bitrate_base}kbps@${bitrate_base_pixels}px, HEVC=${bitrate_hevc_scale}/1000, 跳过阈值=${bitrate_skip_ratio}%" >> "$log_file"
     if [ -n "${crop_window:-}" ]; then
         echo "全局裁剪: ${crop_window}" >> "$log_file"
+    fi
+    if [ -n "${crop_begin:-}" ]; then
+        echo "探测/预览起点: ${crop_begin} （无剪切起始时间时生效）" >> "$log_file"
     fi
     echo "" >> "$log_file"
 
